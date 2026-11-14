@@ -8,49 +8,71 @@
 <link rel="stylesheet" href="page.css">
 </head>
 <body>
-<header class="top" id="top">
-  <div class="top-inner">
-    <div class="top-title">
-      <span class="top-file" id="file-name">Loading…</span>
-      <span class="top-doc" id="doc-title"></span>
+<header class="appbar" id="appbar">
+  <div class="appbar-inner">
+    <button type="button" class="icon-btn outline-toggle" id="outline-toggle" aria-label="Show the sections" aria-expanded="false" aria-controls="outline"></button>
+    <span class="brand" aria-hidden="true"></span>
+    <div class="appbar-title">
+      <span class="kind-tag" id="kind-tag" hidden></span>
+      <span class="appbar-file" id="file-name">Loading…</span>
     </div>
-    <div class="top-meta">
-      <span class="chip" id="version" title="First 12 hex digits of the sha256 of the file that this page shows"></span>
-      <span class="chip chip-count" id="count">0 comments</span>
-      <span class="chip chip-done" id="sent" hidden>Reply sent</span>
+    <div class="appbar-meta">
+      <span class="tag tag-mono" id="version" title="First 12 hex digits of the sha256 of the file that this page shows"></span>
+      <span class="tag tag-success" id="sent" hidden>Reply sent</span>
+      <button type="button" class="icon-btn" id="theme" aria-label="Change the theme"></button>
     </div>
   </div>
 </header>
 
 <div class="layout">
   <nav class="outline" id="outline" aria-label="Sections" hidden>
-    <p class="outline-label">Sections</p>
+    <div class="outline-head">
+      <span class="eyebrow">Sections</span>
+      <span class="outline-progress" id="read-label"></span>
+    </div>
+    <div class="meter" aria-hidden="true"><span class="meter-fill" id="read-meter"></span></div>
     <ol id="outline-list"></ol>
   </nav>
 
   <main class="doc" id="doc">
     <p class="status" id="status">Loading the document…</p>
-    <div id="intro" class="prose"></div>
+    <div id="masthead"></div>
+    <div id="intro" class="prose intro"></div>
     <div id="sections"></div>
 
-    <section class="decision" id="decision" hidden>
-      <h2 class="decision-title">Your reply</h2>
-      <label class="comment-label" for="general">General comment</label>
-      <textarea id="general" class="comment" rows="3" placeholder="Anything about the whole document"></textarea>
-      <p class="target" id="target"></p>
-      <div class="buttons">
-        <button type="button" class="btn btn-approve" id="approve">Approve</button>
-        <button type="button" class="btn btn-changes" id="changes" disabled>Request changes</button>
+    <section class="reply" id="reply" hidden>
+      <div class="reply-main">
+        <h2 class="reply-title">Your reply</h2>
+        <p class="reply-lead">Your section comments and this general comment go to the agent with your decision.</p>
+        <label class="field-label" for="general">General comment</label>
+        <textarea id="general" class="field" rows="3" placeholder="Anything about the whole document"></textarea>
+        <dl class="reply-facts">
+          <dt>Goes to</dt><dd id="target"></dd>
+          <dt>Version</dt><dd><code id="reply-version"></code></dd>
+        </dl>
       </div>
-      <p class="hint" id="hint">Request changes needs one comment or more.</p>
-      <p class="error" id="error" role="alert" hidden></p>
+      <section class="receipt" id="receipt" role="status" hidden></section>
     </section>
 
-    <section class="receipt" id="receipt" role="status" hidden></section>
+    <div class="actionbar" id="actionbar" hidden>
+      <div class="actionbar-inner">
+        <div class="actionbar-stats">
+          <span class="stat" id="count"><span class="stat-icon icon-comment" aria-hidden="true"></span><span id="count-text">0</span></span>
+          <span class="stat stat-read" id="read-stat"></span>
+        </div>
+        <p class="actionbar-msg" id="bar-msg" role="alert" hidden></p>
+        <div class="actionbar-buttons" id="buttons">
+          <button type="button" class="btn btn-ghost" id="general-jump">General comment</button>
+          <button type="button" class="btn btn-changes" id="changes" disabled title="Request changes needs one comment or more">Request changes</button>
+          <button type="button" class="btn btn-approve" id="approve">Approve</button>
+        </div>
+      </div>
+    </div>
   </main>
 </div>
 
-<script src="marked.umd.js"></script>
-<script src="page.js"></script>
+<script src="code.js" type="module"></script>
+<script src="marked.umd.js" defer></script>
+<script src="page.js" defer></script>
 </body>
 </html>

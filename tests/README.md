@@ -9,7 +9,9 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover review-page/tests
 The tests start the real server on a free port. They cover: raw HTML in the file, the CSP header,
 the reply format for each decision, Request changes without a comment, a missing or wrong token
 (403), the `Host` and `Origin` checks, the version warning, the stop after one submit, the
-`--deliver stdout` command, and `--deliver hc` with a fake `hc` program. One test runs
+`--deliver stdout` command, and `--deliver hc` with a fake `hc` program. They also check that the
+server sends each script, style, and font that the page loads, with its type, that the CSP allows
+fonts only from the server, and that other paths get 404. One test runs
 `render-check.js` with `gjs` (it is skipped when `gjs` is missing). It checks that the renderer
 shows raw HTML as text.
 
@@ -17,13 +19,19 @@ shows raw HTML as text.
 
 `render-check.js` loads `marked` and `page.js` in `gjs`, which has no DOM. For each file it checks
 that every `##` section outside a code fence appears once, and that the number of tables and code
-blocks is the same in the file and in the rendered HTML.
+blocks is the same in the file and in the rendered HTML. It also checks the semantic components:
+the kind of document from the `#` heading, three or more metadata fields in a plan or packet, a
+risk tier letter in each **Risk tier** section, and one lane for each group in **Review focus**.
+It prints the counts for the header card of each file. It also tests the helpers for status,
+result, chip, and tier text, and that metadata values show raw HTML as text.
 
 ```text
 gjs review-page/tests/render-check.js review-page/assets <plan-or-packet.md>...
 ```
 
 Limit: this check does not test CSS, layout, or the DOM code of `page.js`. Use scenario 1 for them.
+For screenshots with a browser tool such as Playwright, set `BROWSER=true` and open the printed URL
+in the tool.
 
 ## Acceptance scenarios
 
@@ -34,10 +42,17 @@ Run these by hand. Leave `BROWSER` unset for scenarios 1 and 2.
 Open one plan and one packet from a repository with `review-page.py open <file>`. Pass when:
 
 1. the browser opens the page, with the file name and the version in the header;
-2. the outline lists each `##` section, and the entry of the visible section is marked;
-3. tables scroll inside their frame, and code blocks keep their line breaks;
-4. the page is readable in a light theme and in a dark theme;
-5. the browser shows no error in its console and sends no request outside `127.0.0.1`.
+2. the header card shows the kind, the title, the status pill and the risk tier badge (plan and
+   packet), the counts, and each metadata field;
+3. the outline lists each `##` section, the entry of the visible section is marked, and a read
+   mark appears after you scroll past the end of a section;
+4. a packet shows colored chips, colored results in the Verification table, and the Review focus
+   lanes with counts;
+5. tables scroll inside their frame, and code blocks keep their line breaks and have syntax colors;
+6. **Comment** opens the comment in the margin on a wide window, and below the section on a
+   narrow window (390 px); the outline and the action bar show the comment count;
+7. the page is readable in a light theme and in a dark theme, and the theme button changes it;
+8. the browser shows no error in its console and sends no request outside `127.0.0.1`.
 
 ### 2. Approve
 

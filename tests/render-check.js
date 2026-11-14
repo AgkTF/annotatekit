@@ -1,6 +1,7 @@
 // Headless check of the page logic under gjs (SpiderMonkey, no DOM).
 // Usage: gjs review-page/tests/render-check.js <assets dir> <markdown file>...
-// It loads marked and page.js, splits each file, renders each part, and checks the result.
+// It loads marked and page.js, splits each file, renders each part, and checks the result. It also
+// checks the semantic components: the kind, the metadata, the risk tier, and the focus lanes.
 // It cannot check CSS, layout, or the DOM code of page.js.
 imports.gi.versions.GLib = '2.0';
 const { GLib } = imports.gi;
@@ -30,6 +31,34 @@ for (const source of hostile) {
   if (/javascript:/i.test(html) && /href="javascript:/i.test(html)) fail('javascript: link kept');
   if (/<img/i.test(html)) fail('img tag kept');
 }
+// Metadata values and headings go through the same escaping renderer.
+const metaDoc = '# Plan: <b onclick="x()">T</b>\n\n- Status: <img src=x onerror=alert(1)> approved\n- Branch: `b`\n\n## Risk tier\n\nB: text <script>x()</script>\n';
+const metaParts = logic.splitDocument(marked, metaDoc);
+const metaIntro = logic.readIntro(metaParts.intro);
+if (metaIntro.meta.length !== 2) fail('metadata list not read: ' + JSON.stringify(metaIntro.meta));
+const metaHtml = metaIntro.meta.map((f) => marked.parseInline(f.value)).join(' ') + marked.parseInline(metaIntro.h1);
+if (/<img|<b |onerror=|onclick=/i.test(metaHtml.replace(/&lt;[^]*?&gt;/g, ''))) fail('raw HTML in metadata: ' + metaHtml);
+if (logic.docKind(metaIntro.h1).kind !== 'plan') fail('plan not detected');
+
+// Semantic helpers.
+const expectEqual = (label, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) fail(label + ': got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want)); };
+expectEqual('kind packet', logic.docKind('Review packet: X').kind, 'packet');
+expectEqual('kind generic', logic.docKind('Notes').kind, 'generic');
+expectEqual('status', logic.statusTone('approved 2026-11-13 at bd88183'), { tone: 'success', label: 'Approved', rest: '2026-11-13 at bd88183' });
+expectEqual('status unknown', logic.statusTone('parked until May').tone, 'neutral');
+expectEqual('result passed', logic.resultTone('passed: 32 tests'), { tone: 'success', label: 'Passed', length: 6 });
+expectEqual('result not run', logic.resultTone('not run: exit 3').tone, 'neutral');
+expectEqual('result after merge', logic.resultTone('after merge').tone, 'warning');
+expectEqual('result failed', logic.resultTone('Failed (exit 1)').tone, 'danger');
+expectEqual('result free text', logic.resultTone('see the log'), null);
+expectEqual('chip', ['planned', 'not in plan', 'in branch', 'proposed', 'main'].map(logic.chipTone), ['success', 'warning', 'info', 'accent', null]);
+expectEqual('tier', logic.riskTier(marked.lexer('B: no contract.')).tier, 'B');
+expectEqual('no tier', logic.riskTier(marked.lexer('Because of the contract.')), null);
+expectEqual('tier forms', ['A by the rule: x', 'B (no contract): x', 'Tier C. x', '**B**: x'].map((t) => logic.riskTier(marked.lexer(t)).tier), ['A', 'B', 'C', 'B']);
+expectEqual('tier text', logic.riskTier(marked.lexer('B: no contract.')).text, 'no contract.');
+const lanes = logic.splitLanes(marked.lexer('### Read every line\n- None.\n\n### Tests\n- a\n- b\n'));
+expectEqual('lanes', lanes.lanes.map((l) => [l.heading, l.count, l.tone]), [['Read every line', 0, 'danger'], ['Tests', 2, 'success']]);
+
 const demo = logic.renderTokens(marked, logic.splitDocument(marked, '## S\n\n<script>alert(1)</script>\n\nx <img src=x onerror=alert(1)>\n').sections[0].tokens);
 if (!demo.includes('&lt;script&gt;alert(1)&lt;/script&gt;') || !demo.includes('&lt;img src=x onerror=alert(1)&gt;')) fail('raw HTML is not shown as text: ' + demo);
 
@@ -60,6 +89,29 @@ for (const path of files) {
     const fences = (source.match(/^ {0,3}(```|~~~)/gm) || []).length / 2;
     const pres = (html.match(/<pre>/g) || []).length;
     if (Math.floor(fences) !== pres) { ok = false; fail(path + ': ' + Math.floor(fences) + ' code blocks in the file, ' + pres + ' rendered'); }
+    // Semantic components: the kind, the metadata, the risk tier, the focus lanes, the results.
+    const intro = logic.readIntro(parts.intro);
+    const kind = logic.docKind(intro.h1);
+    const prefix = /^# Plan:/m.test(source) ? 'plan' : /^# Review packet:/m.test(source) ? 'packet' : 'generic';
+    if (kind.kind !== prefix) { ok = false; fail(path + ': kind ' + kind.kind + ', expected ' + prefix); }
+    if (kind.kind !== 'generic' && intro.meta.length < 3) { ok = false; fail(path + ': only ' + intro.meta.length + ' metadata fields'); }
+    let tier = '-';
+    let laneText = '-';
+    for (const section of parts.sections) {
+      const role = logic.sectionRole(section.heading);
+      if (role === 'risk') {
+        const found = logic.riskTier(section.tokens);
+        if (!found) { ok = false; fail(path + ': no risk tier letter in "' + section.heading + '"'); } else tier = found.tier;
+      }
+      if (role === 'focus') {
+        const split = logic.splitLanes(section.tokens);
+        const h3 = section.tokens.filter((t) => t.type === 'heading' && t.depth === 3).length;
+        if (split.lanes.length !== h3 || !h3) { ok = false; fail(path + ': ' + split.lanes.length + ' lanes for ' + h3 + ' groups'); }
+        laneText = split.lanes.map((l) => l.count).join('/');
+      }
+    }
+    const facts = logic.documentFacts(parts.sections).map((f) => f.value + ' ' + f.label).join(', ');
+    print((ok ? 'ok   ' : 'BAD  ') + path.split('/').slice(-3).join('/') + '  kind=' + kind.kind + ' meta=' + intro.meta.length + ' tier=' + tier + ' lanes=' + laneText + (facts ? '  [' + facts + ']' : ''));
     print((ok ? 'ok   ' : 'BAD  ') + path.split('/').slice(-3).join('/') + '  sections=' + got.length + ' tables=' + rendered + ' code=' + pres);
   } catch (error) {
     fail(path + ': ' + error + '\n' + error.stack);

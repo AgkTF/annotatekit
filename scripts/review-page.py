@@ -37,14 +37,27 @@ import webbrowser
 from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
-STATIC = {
-    "": ("page.html", "text/html; charset=utf-8"),
-    "page.css": ("page.css", "text/css; charset=utf-8"),
-    "page.js": ("page.js", "text/javascript; charset=utf-8"),
-    "marked.umd.js": ("marked.umd.js", "text/javascript; charset=utf-8"),
+TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".woff2": "font/woff2",
 }
+
+
+def static_files():
+    """Map each URL path under the token to an asset file. Only these paths are served."""
+    files = {"": ("page.html", TYPES[".html"])}
+    for path in sorted(ASSETS.rglob("*")):
+        if path.is_file() and path.suffix in TYPES:
+            name = path.relative_to(ASSETS).as_posix()
+            files[name] = (name, TYPES[path.suffix])
+    return files
+
+
+STATIC = static_files()
 CSP = (
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; "
     "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 HEADERS = {

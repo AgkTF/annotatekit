@@ -5,6 +5,7 @@
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -120,6 +121,52 @@ class RawHtmlTest(ServerCase):
         done = subprocess.run([gjs, str(SKILL / "tests" / "render-check.js"), str(SKILL / "assets")],
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+
+class StaticAssetTest(ServerCase):
+    def referenced_assets(self):
+        """Each local file that page.html, page.css, and code.js load."""
+        assets = SKILL / "assets"
+        html = (assets / "page.html").read_text()
+        css = (assets / "page.css").read_text()
+        code = (assets / "code.js").read_text()
+        names = re.findall(r'(?:src|href)="([^"]+)"', html)
+        names += re.findall(r"url\((fonts/[^)]+)\)", css)
+        names += [name[2:] for name in re.findall(r"from '(\./[^']+)'", code)]
+        return names
+
+    def test_every_referenced_asset_is_served_with_its_type(self):
+        run = self.start()
+        names = self.referenced_assets()
+        self.assertIn("code.js", names)
+        self.assertTrue(any(name.endswith(".woff2") for name in names))
+        self.assertTrue(any(name.startswith("highlight/languages/") for name in names))
+        types = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2"}
+        for name in names:
+            status, headers, body = request(run.base + name)
+            self.assertEqual(status, 200, name)
+            self.assertTrue(body, name)
+            self.assertTrue(headers["Content-Type"].startswith(types[Path(name).suffix]), name)
+
+    def test_csp_allows_fonts_only_from_the_server(self):
+        run = self.start()
+        _, headers, _ = request(run.base + "fonts/ibm-plex-sans-latin-400-normal.woff2")
+        csp = headers["Content-Security-Policy"]
+        self.assertIn("font-src 'self'", csp)
+        self.assertNotIn("http", csp)
+
+    def test_page_and_css_load_nothing_from_outside(self):
+        assets = SKILL / "assets"
+        for name in ("page.html", "page.css", "page.js", "code.js"):
+            text = (assets / name).read_text()
+            self.assertNotRegex(text, r"(?:src|href|url\(|from )\s*=?\s*[\"']?https?://", name)
+            self.assertNotIn("@import", text, name)
+
+    def test_other_paths_get_404(self):
+        run = self.start()
+        for path in ("../scripts/review-page.py", "%2e%2e/scripts/review-page.py", "fonts/../page.js",
+                     "highlight/LICENSE", "LICENSE-marked", "fonts/", "page.css/"):
+            self.assertEqual(request(run.base + path)[0], 404, path)
 
 
 class TokenTest(ServerCase):
