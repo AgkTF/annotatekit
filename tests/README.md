@@ -1,0 +1,79 @@
+# Review page tests
+
+## Automated
+
+```text
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover review-page/tests
+```
+
+The tests start the real server on a free port. They cover: raw HTML in the file, the CSP header,
+the reply format for each decision, Request changes without a comment, a missing or wrong token
+(403), the `Host` and `Origin` checks, the version warning, the stop after one submit, the
+`--deliver stdout` command, and `--deliver hc` with a fake `hc` program. One test runs
+`render-check.js` with `gjs` (it is skipped when `gjs` is missing). It checks that the renderer
+shows raw HTML as text.
+
+## Render check of real files
+
+`render-check.js` loads `marked` and `page.js` in `gjs`, which has no DOM. For each file it checks
+that every `##` section outside a code fence appears once, and that the number of tables and code
+blocks is the same in the file and in the rendered HTML.
+
+```text
+gjs review-page/tests/render-check.js review-page/assets <plan-or-packet.md>...
+```
+
+Limit: this check does not test CSS, layout, or the DOM code of `page.js`. Use scenario 1 for them.
+
+## Acceptance scenarios
+
+Run these by hand. Leave `BROWSER` unset for scenarios 1 and 2.
+
+### 1. Read a real plan and a real packet
+
+Open one plan and one packet from a repository with `review-page.py open <file>`. Pass when:
+
+1. the browser opens the page, with the file name and the version in the header;
+2. the outline lists each `##` section, and the entry of the visible section is marked;
+3. tables scroll inside their frame, and code blocks keep their line breaks;
+4. the page is readable in a light theme and in a dark theme;
+5. the browser shows no error in its console and sends no request outside `127.0.0.1`.
+
+### 2. Approve
+
+Select **Approve** with no comment. Pass when the page shows `Reply sent` with the target, and the
+command prints a reply with `Decision: APPROVED` and no numbered line.
+
+### 3. Request changes
+
+Select **Request changes** with no comment. Pass when the button stays disabled. Write one section
+comment and one general comment, and select the button. Pass when the reply has
+`Decision: CHANGES REQUESTED` and two numbered lines in the page order.
+
+### 4. The file changes
+
+Open the page, then edit the file, then submit. Pass when the reply carries the `Warning` line and
+the version of the file that the page showed.
+
+### 5. A second tab
+
+Open the same URL in a second tab, and submit in both tabs. Pass when the second submit shows an
+error, and the page keeps its comments.
+
+### 6. Agent: stdout delivery
+
+In Claude Code, ask the agent to open a plan in the page. Pass when the agent runs the command as a
+background command, tells the user the URL if the browser did not open, ends its turn, and
+continues when the reply arrives.
+
+### 7. Agent: hc delivery
+
+In the Herdr app, with an agent that cannot wake on a background command, ask for the page. Pass
+when the agent uses `--deliver hc`, ends its turn, and reads the reply as its next message. With
+text in the agent's input before the submit, pass when the agent quotes the extra text back and
+waits for the user.
+
+### 8. Page missing
+
+Run the same request with `review-page` not linked. Pass when the agent gives the file path and
+asks for the reply in chat.

@@ -1,0 +1,382 @@
+"""Unit and integration tests for review-page.py. Run:
+
+    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover review-page/tests
+"""
+import importlib.util
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parent.parent
+SCRIPT = SKILL / "scripts" / "review-page.py"
+spec = importlib.util.spec_from_file_location("review_page", SCRIPT)
+rp = importlib.util.module_from_spec(spec)
+sys.modules["review_page"] = rp
+spec.loader.exec_module(rp)
+
+HOSTILE = '# Plan\n\n## One\n\n<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n## Two\n\ntext\n'
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
+def request(url, method="GET", body=None, headers=None):
+    """Return (status, headers, body bytes). Never raises on an HTTP error status."""
+    data = None
+    headers = dict(headers or {})
+    if body is not None:
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        headers.setdefault("Content-Type", "application/json")
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with OPENER.open(req, timeout=10) as response:
+            return response.status, response.headers, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers, error.read()
+
+
+class Running:
+    """A review server on a temporary file, served in a thread."""
+
+    def __init__(self, text=HOSTILE, deliver="stdout", terminal=None):
+        self.dir = tempfile.mkdtemp(prefix="review-page-test-")
+        self.file = Path(self.dir) / "plan.md"
+        self.file.write_text(text, encoding="utf-8")
+        if terminal:
+            os.environ["HC_TERMINAL_ID"] = terminal
+        self.server = rp.start(self.file, deliver)
+        self.review = self.server.review
+        self.base = rp.page_url(self.review)
+        self.result = []
+        self.thread = threading.Thread(target=lambda: self.result.append(self.server.run(timeout=30)))
+        self.thread.start()
+
+    def load(self):
+        status, _, body = request(self.base + "doc")
+        assert status == 200, status
+        return json.loads(body)
+
+    def submit(self, body, **kwargs):
+        return request(self.base + "submit", "POST", body, **kwargs)
+
+    def close(self):
+        self.server.stop = True
+        self.thread.join(10)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+class ServerCase(unittest.TestCase):
+    def start(self, **kwargs):
+        running = Running(**kwargs)
+        self.addCleanup(running.close)
+        return running
+
+
+class RawHtmlTest(ServerCase):
+    def test_page_has_no_inline_script_and_the_file_text_stays_data(self):
+        run = self.start()
+        status, headers, page = request(run.base)
+        self.assertEqual(status, 200)
+        html = page.decode()
+        self.assertNotIn("<script>alert", html)
+        self.assertNotIn("onerror", html)
+        # Each <script> tag loads a file; none has inline code.
+        self.assertEqual(html.count("<script"), html.count("<script src="))
+        self.assertNotIn("style=", html)
+        # The hostile text travels only as JSON data, for the renderer to escape.
+        doc = run.load()
+        self.assertIn("<script>alert(1)</script>", doc["markdown"])
+
+    def test_csp_header_on_every_kind_of_response(self):
+        run = self.start()
+        for url, method in ((run.base, "GET"), (run.base + "doc", "GET"), (run.base + "page.js", "GET"),
+                            (run.base + "nothing", "GET"), (run.base.replace(run.review.token, "bad"), "GET")):
+            status, headers, _ = request(url, method)
+            csp = headers["Content-Security-Policy"]
+            self.assertIn("script-src 'self'", csp, url)
+            self.assertNotIn("unsafe-inline", csp)
+            self.assertNotIn("unsafe-eval", csp)
+            self.assertIn("default-src 'none'", csp)
+            self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+
+    def test_renderer_escapes_html(self):
+        gjs = shutil.which("gjs")
+        if not gjs:
+            self.skipTest("gjs is not installed")
+        done = subprocess.run([gjs, str(SKILL / "tests" / "render-check.js"), str(SKILL / "assets")],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+
+class TokenTest(ServerCase):
+    def test_missing_and_wrong_token_get_403(self):
+        run = self.start()
+        port = run.review.port
+        for path in ("/", "/doc", "/submit", "/wrong/", "/wrong/doc", "/" + "x" * len(run.review.token) + "/doc"):
+            self.assertEqual(request(f"http://127.0.0.1:{port}{path}")[0], 403, path)
+        status, _, _ = request(f"http://127.0.0.1:{port}/wrong/submit", "POST", {"decision": "approve"})
+        self.assertEqual(status, 403)
+        self.assertFalse(run.review.finished.is_set())
+
+    def test_token_in_a_query_string_does_not_work(self):
+        run = self.start()
+        self.assertEqual(request(f"http://127.0.0.1:{run.review.port}/doc?t={run.review.token}")[0], 403)
+
+    def test_good_token_works_and_a_bare_token_path_redirects(self):
+        run = self.start()
+        self.assertEqual(request(run.base)[0], 200)
+        self.assertEqual(request(run.base.rstrip("/"))[0], 301)
+
+    def test_wrong_host_gets_403(self):
+        run = self.start()
+        status, _, _ = request(run.base + "doc", headers={"Host": "evil.example"})
+        self.assertEqual(status, 403)
+
+    def test_cross_origin_post_gets_403(self):
+        run = self.start()
+        run.load()
+        status, _, _ = run.submit({"decision": "approve"}, headers={"Origin": "http://evil.example"})
+        self.assertEqual(status, 403)
+        self.assertFalse(run.review.finished.is_set())
+
+    def test_form_content_type_is_refused(self):
+        run = self.start()
+        run.load()
+        status, _, _ = run.submit(b'{"decision":"approve"}', headers={"Content-Type": "text/plain"})
+        self.assertEqual(status, 415)
+
+    def test_server_listens_only_on_loopback(self):
+        run = self.start()
+        self.assertEqual(run.server.server_address[0], "127.0.0.1")
+
+
+class ReplyFormatTest(unittest.TestCase):
+    def test_approve_without_comments(self):
+        text = rp.format_reply("/tmp/plan.md", "abc123abc123", "approve", False, [])
+        self.assertEqual(text, "[review-page] /tmp/plan.md\nVersion: abc123abc123\nDecision: APPROVED")
+
+    def test_changes_with_section_and_general_comments(self):
+        text = rp.format_reply("/tmp/plan.md", "abc123abc123", "changes", False,
+                               [("Approach", "Too vague."), (None, "Add a risk row.\nAnd a test.")])
+        self.assertEqual(text, "\n".join([
+            "[review-page] /tmp/plan.md",
+            "Version: abc123abc123",
+            "Decision: CHANGES REQUESTED",
+            "",
+            '1. Section "Approach": Too vague.',
+            "2. General: Add a risk row.",
+            "   And a test.",
+        ]))
+
+    def test_warning_line_comes_after_decision(self):
+        text = rp.format_reply("/tmp/plan.md", "abc123abc123", "approve", True, [])
+        self.assertEqual(text.splitlines()[3], "Warning: the file changed after the page opened.")
+
+    def test_control_characters_are_removed(self):
+        text = rp.format_reply("/tmp/p.md", "v", "changes", False, [("A\x1b[2J\nB", "x\x1b[31my")])
+        self.assertNotIn("\x1b", text)
+        self.assertIn('Section "A [2J B"', text)
+
+
+class SubmitTest(ServerCase):
+    def test_approve_with_a_section_comment(self):
+        run = self.start()
+        doc = run.load()
+        status, _, body = run.submit({"decision": "approve", "sections": [{"heading": "One", "comment": "ok"}], "general": ""})
+        self.assertEqual(status, 200)
+        answer = json.loads(body)
+        self.assertEqual(answer["decision"], "APPROVED")
+        self.assertFalse(answer["warning"])
+        self.assertEqual(run.review.reply.splitlines()[:3],
+                         [f"[review-page] {run.file.resolve()}", f"Version: {doc['version']}", "Decision: APPROVED"])
+        self.assertIn('1. Section "One": ok', run.review.reply)
+
+    def test_request_changes_without_a_comment_is_refused(self):
+        run = self.start()
+        run.load()
+        for body in ({"decision": "changes"},
+                     {"decision": "changes", "sections": [{"heading": "One", "comment": "  \n "}], "general": "  "}):
+            status, _, raw = run.submit(body)
+            self.assertEqual(status, 400)
+            self.assertIn("one comment or more", json.loads(raw)["error"])
+        self.assertFalse(run.review.finished.is_set())
+
+    def test_request_changes_with_only_a_general_comment(self):
+        run = self.start()
+        run.load()
+        status, _, _ = run.submit({"decision": "changes", "sections": [], "general": "Rework it."})
+        self.assertEqual(status, 200)
+        self.assertIn("Decision: CHANGES REQUESTED", run.review.reply)
+        self.assertIn("1. General: Rework it.", run.review.reply)
+
+    def test_bad_payloads_are_refused(self):
+        run = self.start()
+        run.load()
+        for body in ([], {"decision": "maybe"}, {"decision": "approve", "sections": "x"},
+                     {"decision": "approve", "sections": [{"heading": 1, "comment": "x"}]},
+                     b"not json"):
+            self.assertEqual(run.submit(body)[0], 400, body)
+        self.assertFalse(run.review.finished.is_set())
+
+    def test_submit_before_the_page_loaded_the_file_is_refused(self):
+        run = self.start()
+        self.assertEqual(run.submit({"decision": "approve"})[0], 409)
+
+    def test_oversize_reply_is_refused(self):
+        run = self.start()
+        run.load()
+        status, _, _ = run.submit({"decision": "changes", "general": "x" * 150_000})
+        self.assertEqual(status, 413)
+
+
+class VersionTest(ServerCase):
+    def test_changed_file_adds_a_warning_and_keeps_the_shown_version(self):
+        run = self.start()
+        doc = run.load()
+        run.file.write_text(HOSTILE + "\nMore text.\n", encoding="utf-8")
+        status, _, body = run.submit({"decision": "approve"})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["warning"])
+        self.assertIn("Warning: the file changed after the page opened.", run.review.reply)
+        self.assertIn(f"Version: {doc['version']}", run.review.reply)
+
+    def test_reload_after_a_change_clears_the_warning(self):
+        run = self.start()
+        old = run.load()
+        run.file.write_text(HOSTILE + "\nMore.\n", encoding="utf-8")
+        new = run.load()
+        self.assertNotEqual(old["version"], new["version"])
+        run.submit({"decision": "approve"})
+        self.assertNotIn("Warning", run.review.reply)
+
+    def test_version_is_12_hex_digits_of_sha256(self):
+        run = self.start()
+        import hashlib
+        self.assertEqual(run.load()["version"], hashlib.sha256(run.file.read_bytes()).hexdigest()[:12])
+
+
+class StopTest(ServerCase):
+    def test_server_stops_after_one_submit(self):
+        run = self.start()
+        run.load()
+        self.assertEqual(run.submit({"decision": "approve"})[0], 200)
+        run.thread.join(10)
+        self.assertFalse(run.thread.is_alive())
+        self.assertEqual(run.result, [True])
+        with self.assertRaises(urllib.error.URLError):
+            urllib.request.urlopen(run.base + "doc", timeout=2)
+
+    def test_second_submit_gets_409_while_the_server_is_still_up(self):
+        run = self.start()
+        run.load()
+        run.review.finished.set()
+        self.assertEqual(run.submit({"decision": "approve"})[0], 409)
+
+    def test_timeout_without_a_reply_returns_false(self):
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory, True)
+        path = Path(directory) / "a.md"
+        path.write_text("# A\n")
+        server = rp.start(path)
+        self.assertFalse(server.run(timeout=0.3))
+
+
+class CommandTest(unittest.TestCase):
+    def run_command(self, *args, env=None, **kwargs):
+        full = dict(os.environ, BROWSER="true", PYTHONDONTWRITEBYTECODE="1")
+        full.pop("HC_TERMINAL_ID", None)
+        full.update(env or {})
+        return subprocess.Popen([sys.executable, str(SCRIPT), *args], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, env=full, **kwargs)
+
+    def test_deliver_stdout_prints_the_reply_and_exits_0(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.md"
+            path.write_text(HOSTILE)
+            process = self.run_command("open", str(path))
+            self.addCleanup(process.kill)
+            first = process.stdout.readline().strip()
+            self.assertTrue(first.startswith("Review page: http://127.0.0.1:"), first)
+            base = first.split(": ", 1)[1]
+            self.assertEqual(request(base + "doc")[0], 200)
+            status, _, _ = request(base + "submit", "POST",
+                                   {"decision": "changes", "sections": [{"heading": "Two", "comment": "Fix it"}]})
+            self.assertEqual(status, 200)
+            out, err = process.communicate(timeout=15)
+            self.assertEqual(process.returncode, 0, err)
+            self.assertIn("Decision: CHANGES REQUESTED", out)
+            self.assertIn('1. Section "Two": Fix it', out)
+
+    def test_missing_file_exits_3(self):
+        process = self.run_command("open", "/nonexistent/file.md")
+        process.communicate(timeout=15)
+        self.assertEqual(process.returncode, 3)
+
+    def test_deliver_hc_without_a_terminal_exits_4(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.md"
+            path.write_text("# A\n")
+            process = self.run_command("open", str(path), "--deliver", "hc")
+            process.communicate(timeout=15)
+            self.assertEqual(process.returncode, 4)
+
+    def test_deliver_hc_returns_at_once_and_runs_hc_send_on_submit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory) / "bin"
+            fake.mkdir()
+            log = Path(directory) / "hc.log"
+            script = fake / "hc"
+            script.write_text(f'#!/bin/sh\nprintf "%s\\n" "$1" "$2" "$3" > "{log}"\n')
+            script.chmod(script.stat().st_mode | stat.S_IEXEC)
+            path = Path(directory) / "plan.md"
+            path.write_text(HOSTILE)
+            env = {"HC_TERMINAL_ID": "t99", "PATH": f"{fake}:{os.environ['PATH']}"}
+            process = self.run_command("open", str(path), "--deliver", "hc", env=env)
+            out, err = process.communicate(timeout=15)  # returns at once
+            self.assertEqual(process.returncode, 0, err)
+            base = out.strip().split(": ", 1)[1]
+            self.assertEqual(request(base + "doc")[0], 200)
+            status, _, body = request(base + "submit", "POST", {"decision": "approve"})
+            self.assertEqual(status, 200, body)
+            self.assertIn("t99", json.loads(body)["target"])
+            lines = log.read_text().splitlines()
+            self.assertEqual(lines[:2], ["send", "t99"])
+            self.assertEqual(lines[2], f"[review-page] {path.resolve()}")  # first line of the reply argument
+
+    def test_hc_send_failure_keeps_the_server_for_a_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory) / "bin"
+            fake.mkdir()
+            script = fake / "hc"
+            script.write_text("#!/bin/sh\necho blocked >&2\nexit 1\n")
+            script.chmod(script.stat().st_mode | stat.S_IEXEC)
+            path = Path(directory) / "plan.md"
+            path.write_text("# A\n\n## B\n\ntext\n")
+            old_path = os.environ["PATH"]
+            os.environ["PATH"] = f"{fake}:{old_path}"
+            self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+            run = Running(deliver="hc", terminal="t1")
+            self.addCleanup(run.close)
+            run.load()
+            status, _, body = run.submit({"decision": "approve"})
+            self.assertEqual(status, 502)
+            self.assertIn("blocked", json.loads(body)["error"])
+            self.assertFalse(run.review.finished.is_set())
+
+
+if __name__ == "__main__":
+    unittest.main()

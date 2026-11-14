@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""Open a Markdown file as a review page in the browser and return the user's reply.
+
+Usage: review-page.py open FILE [--deliver stdout|hc] [--title TEXT]
+
+The command starts a local server on 127.0.0.1 and prints the page URL.
+It then opens the browser. The page shows the file by sections. The user
+writes comments, and then approves or requests changes. The server sends one
+reply and stops. The format of the reply is in ../SKILL.md.
+
+--deliver stdout (default): the command waits, prints the reply, and exits.
+--deliver hc: the command returns at once, and the server stays in the
+background. On submit, the server runs `hc send $HC_TERMINAL_ID <reply>`.
+
+Set BROWSER=true to open no browser (see the webbrowser module).
+
+Exit 0: the reply was printed (stdout), or the server started (hc).
+Exit 2: wrong usage (argparse).
+Exit 3: FILE is missing, is not a regular file, is too large, or cannot be read.
+Exit 4: --deliver hc, and HC_TERMINAL_ID is not set.
+Exit 5: no reply in 24 hours (stdout). The server stopped.
+Exit 6: the server could not start.
+"""
+import argparse
+import hashlib
+import http.server
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+ASSETS = Path(__file__).resolve().parent.parent / "assets"
+STATIC = {
+    "": ("page.html", "text/html; charset=utf-8"),
+    "page.css": ("page.css", "text/css; charset=utf-8"),
+    "page.js": ("page.js", "text/javascript; charset=utf-8"),
+    "marked.umd.js": ("marked.umd.js", "text/javascript; charset=utf-8"),
+}
+CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+    "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+HEADERS = {
+    "Content-Security-Policy": CSP,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+MAX_FILE_BYTES = 5_000_000
+MAX_BODY_BYTES = 1_000_000
+MAX_REPLY_BYTES = 100_000
+TIMEOUT_SECONDS = 24 * 60 * 60
+HC_TIMEOUT_SECONDS = 120
+DECISIONS = {"approve": "APPROVED", "changes": "CHANGES REQUESTED"}
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ]")
+
+
+class ReplyError(Exception):
+    """A submit that the server refuses. It carries the HTTP status."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def one_line(text):
+    return CONTROL.sub(" ", str(text)).replace("\n", " ").replace("\t", " ").strip()
+
+
+def multi_line(text):
+    text = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    return CONTROL.sub(" ", text.replace("\t", "    ")).strip()
+
+
+def file_version(data):
+    return hashlib.sha256(data).hexdigest()[:12]
+
+
+def format_reply(path, version, decision, warning, comments):
+    """Build the reply text. `comments` is a list of (label, text); label is None for General."""
+    lines = [
+        f"[review-page] {one_line(path)}",
+        f"Version: {version}",
+        f"Decision: {DECISIONS[decision]}",
+    ]
+    if warning:
+        lines.append("Warning: the file changed after the page opened.")
+    if comments:
+        lines.append("")
+    for number, (heading, text) in enumerate(comments, 1):
+        body = multi_line(text).replace("\n", "\n   ")
+        label = "General" if heading is None else f'Section "{one_line(heading)}"'
+        lines.append(f"{number}. {label}: {body}")
+    return "\n".join(lines)
+
+
+def parse_submission(payload):
+    """Validate the JSON body. Return (decision, comments)."""
+    if not isinstance(payload, dict):
+        raise ReplyError(400, "The body must be a JSON object.")
+    decision = payload.get("decision")
+    if decision not in DECISIONS:
+        raise ReplyError(400, "The decision must be approve or changes.")
+    sections = payload.get("sections", [])
+    general = payload.get("general", "")
+    if not isinstance(sections, list) or len(sections) > 500 or not isinstance(general, str):
+        raise ReplyError(400, "The sections or the general comment are not valid.")
+    comments = []
+    for item in sections:
+        if not isinstance(item, dict) or not isinstance(item.get("heading"), str) \
+                or not isinstance(item.get("comment"), str):
+            raise ReplyError(400, "A section entry is not valid.")
+        if multi_line(item["comment"]):
+            comments.append((item["heading"], item["comment"]))
+    if multi_line(general):
+        comments.append((None, general))
+    if decision == "changes" and not comments:
+        raise ReplyError(400, "Request changes needs one comment or more.")
+    return decision, comments
+
+
+class Review:
+    """The state of one review page: one file, one token, one reply."""
+
+    def __init__(self, path, deliver="stdout", title=None, hc_terminal=None):
+        self.path = Path(path).resolve()
+        self.deliver = deliver
+        self.title = title
+        self.hc_terminal = hc_terminal
+        self.token = secrets.token_urlsafe(24)
+        self.shown_version = None
+        self.reply = None
+        self.target = None
+        self.lock = threading.Lock()
+        self.finished = threading.Event()
+        self.port = None
+
+    @property
+    def target_label(self):
+        if self.deliver == "hc":
+            return f"terminal {self.hc_terminal} (through hc)"
+        return "the agent that waits for this page"
+
+    def read_file(self):
+        data = self.path.read_bytes()
+        return data, file_version(data)
+
+    def document(self):
+        data, version = self.read_file()
+        self.shown_version = version
+        return {
+            "file_name": self.path.name,
+            "path": str(self.path),
+            "title": self.title,
+            "version": version,
+            "markdown": data.decode("utf-8", errors="replace"),
+            "target": self.target_label,
+        }
+
+    def submit(self, payload):
+        """Build and deliver the reply. Return the JSON answer for the page."""
+        decision, comments = parse_submission(payload)
+        with self.lock:
+            if self.finished.is_set():
+                raise ReplyError(409, "A reply was already sent.")
+            if self.shown_version is None:
+                raise ReplyError(409, "The page has not loaded the file yet.")
+            try:
+                _, current = self.read_file()
+            except OSError:
+                current = None
+            warning = current != self.shown_version
+            reply = format_reply(self.path, self.shown_version, decision, warning, comments)
+            if len(reply.encode("utf-8")) > MAX_REPLY_BYTES:
+                raise ReplyError(413, "The reply is too long. Shorten the comments.")
+            self.deliver_reply(reply)
+            self.reply = reply
+            self.target = self.target_label
+            self.finished.set()
+        return {
+            "ok": True,
+            "decision": DECISIONS[decision],
+            "version": self.shown_version,
+            "warning": warning,
+            "target": self.target,
+        }
+
+    def deliver_reply(self, reply):
+        if self.deliver != "hc":
+            return
+        try:
+            done = subprocess.run(
+                ["hc", "send", self.hc_terminal, reply],
+                capture_output=True, text=True, timeout=HC_TIMEOUT_SECONDS,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ReplyError(502, f"hc send failed: {error}") from error
+        if done.returncode != 0:
+            detail = (done.stderr or done.stdout).strip()[:300]
+            raise ReplyError(502, f"hc send failed (exit {done.returncode}): {detail}")
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "review-page"
+    sys_version = ""
+
+    @property
+    def review(self):
+        return self.server.review
+
+    def log_message(self, format, *args):  # keep the terminal clean
+        pass
+
+    def end_headers(self):
+        for name, value in HEADERS.items():
+            self.send_header(name, value)
+        super().end_headers()
+
+    def send_body(self, status, content_type, body):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def send_json(self, status, data):
+        self.send_body(status, "application/json; charset=utf-8", json.dumps(data).encode())
+
+    def send_text(self, status, text):
+        self.send_body(status, "text/plain; charset=utf-8", (text + "\n").encode())
+
+    def route(self):
+        """Return the path after the token, or None when the request is refused."""
+        port = self.review.port
+        if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            self.send_text(403, "Forbidden: wrong host.")
+            return None
+        path = self.path.split("?", 1)[0].split("#", 1)[0]
+        parts = path.split("/", 2)
+        given = parts[1] if len(parts) > 1 else ""
+        if not secrets.compare_digest(given.encode(), self.review.token.encode()):
+            self.send_text(403, "Forbidden: missing or wrong token.")
+            return None
+        if len(parts) == 2:
+            self.send_response(301)
+            self.send_header("Location", f"/{given}/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
+        return parts[2]
+
+    def do_GET(self):
+        rest = self.route()
+        if rest is None:
+            return
+        if rest in STATIC:
+            name, content_type = STATIC[rest]
+            self.send_body(200, content_type, (ASSETS / name).read_bytes())
+        elif rest == "doc":
+            try:
+                self.send_json(200, self.review.document())
+            except OSError as error:
+                self.send_text(500, f"Cannot read the file: {error}")
+        else:
+            self.send_text(404, "Not found.")
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        rest = self.route()
+        if rest is None:
+            return
+        if rest != "submit":
+            self.send_text(404, "Not found.")
+            return
+        origin = self.headers.get("Origin")
+        if origin is not None and origin != f"http://127.0.0.1:{self.review.port}":
+            self.send_text(403, "Forbidden: wrong origin.")
+            return
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            self.send_text(415, "The body must be application/json.")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            self.send_text(411, "Content-Length is required.")
+            return
+        if length < 0 or length > MAX_BODY_BYTES:
+            self.send_text(413, "The body is too large.")
+            return
+        try:
+            payload = json.loads(self.rfile.read(length))
+            self.send_json(200, self.review.submit(payload))
+        except json.JSONDecodeError:
+            self.send_json(400, {"ok": False, "error": "The body is not valid JSON."})
+        except ReplyError as error:
+            self.send_json(error.status, {"ok": False, "error": error.message})
+        if self.review.finished.is_set():
+            self.server.stop = True
+
+    def refuse(self):
+        if self.route() is not None:
+            self.send_text(405, "Method not allowed.")
+
+    do_PUT = do_DELETE = do_PATCH = do_OPTIONS = refuse
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+
+    def __init__(self, review):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.review = review
+        self.stop = False
+        review.port = self.server_address[1]
+
+    def run(self, timeout=TIMEOUT_SECONDS):
+        """Serve until one reply is sent, or until the timeout. Return True when a reply was sent."""
+        deadline = time.monotonic() + timeout
+        self.timeout = 0.5
+        try:
+            while not self.stop and time.monotonic() < deadline:
+                self.handle_request()
+            time.sleep(0.2)  # let the last response reach the browser
+        finally:
+            self.server_close()
+        return self.review.finished.is_set()
+
+
+def page_url(review):
+    return f"http://127.0.0.1:{review.port}/{review.token}/"
+
+
+def start(path, deliver="stdout", title=None):
+    """Create the server for a file. Raise SystemExit with a message for each failure."""
+    path = Path(path)
+    try:
+        if not path.is_file():
+            raise OSError("not a regular file")
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise OSError("the file is larger than 5 MB")
+        path.read_bytes()
+    except OSError as error:
+        print(f"review-page: cannot use {path}: {error}", file=sys.stderr)
+        raise SystemExit(3)
+    terminal = os.environ.get("HC_TERMINAL_ID", "").strip()
+    if deliver == "hc" and not terminal:
+        print("review-page: --deliver hc needs HC_TERMINAL_ID.", file=sys.stderr)
+        raise SystemExit(4)
+    review = Review(path, deliver, title, terminal or None)
+    try:
+        return Server(review)
+    except OSError as error:
+        print(f"review-page: cannot start the server: {error}", file=sys.stderr)
+        raise SystemExit(6)
+
+
+def open_browser(url):
+    try:
+        opened = webbrowser.open(url)
+    except Exception:  # webbrowser can fail in many ways; the URL is already printed
+        opened = False
+    if not opened:
+        print("review-page: no browser opened. Open the URL by hand.", file=sys.stderr)
+
+
+def command_open(args):
+    server = start(args.file, args.deliver, args.title)
+    url = page_url(server.review)
+    print(f"Review page: {url}", flush=True)
+    open_browser(url)
+    if args.deliver == "hc":
+        if os.fork() != 0:
+            return 0
+        os.setsid()
+        devnull = os.open(os.devnull, os.O_RDWR)
+        for descriptor in (0, 1, 2):
+            os.dup2(devnull, descriptor)
+        server.run()
+        return 0
+    try:
+        sent = server.run()
+    except KeyboardInterrupt:
+        return 130
+    if not sent:
+        print("review-page: no reply in 24 hours. The server stopped.", file=sys.stderr)
+        return 5
+    print(server.review.reply, flush=True)
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Show a Markdown file as a review page.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    open_parser = commands.add_parser("open", help="open a file in the review page")
+    open_parser.add_argument("file")
+    open_parser.add_argument("--deliver", choices=("stdout", "hc"), default="stdout")
+    open_parser.add_argument("--title", help="text for the page header (default: the first # heading)")
+    args = parser.parse_args(argv)
+    return command_open(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

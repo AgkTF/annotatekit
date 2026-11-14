@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Review page</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<header class="top" id="top">
+  <div class="top-inner">
+    <div class="top-title">
+      <span class="top-file" id="file-name">Loading…</span>
+      <span class="top-doc" id="doc-title"></span>
+    </div>
+    <div class="top-meta">
+      <span class="chip" id="version" title="First 12 hex digits of the sha256 of the file that this page shows"></span>
+      <span class="chip chip-count" id="count">0 comments</span>
+      <span class="chip chip-done" id="sent" hidden>Reply sent</span>
+    </div>
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="outline" id="outline" aria-label="Sections" hidden>
+    <p class="outline-label">Sections</p>
+    <ol id="outline-list"></ol>
+  </nav>
+
+  <main class="doc" id="doc">
+    <p class="status" id="status">Loading the document…</p>
+    <div id="intro" class="prose"></div>
+    <div id="sections"></div>
+
+    <section class="decision" id="decision" hidden>
+      <h2 class="decision-title">Your reply</h2>
+      <label class="comment-label" for="general">General comment</label>
+      <textarea id="general" class="comment" rows="3" placeholder="Anything about the whole document"></textarea>
+      <p class="target" id="target"></p>
+      <div class="buttons">
+        <button type="button" class="btn btn-approve" id="approve">Approve</button>
+        <button type="button" class="btn btn-changes" id="changes" disabled>Request changes</button>
+      </div>
+      <p class="hint" id="hint">Request changes needs one comment or more.</p>
+      <p class="error" id="error" role="alert" hidden></p>
+    </section>
+
+    <section class="receipt" id="receipt" role="status" hidden></section>
+  </main>
+</div>
+
+<script src="marked.umd.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
