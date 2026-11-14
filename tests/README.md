@@ -22,8 +22,9 @@ that every `##` section outside a code fence appears once, and that the number o
 blocks is the same in the file and in the rendered HTML. It also checks the semantic components:
 the kind of document from the `#` heading, three or more metadata fields in a plan or packet, a
 risk tier letter in each **Risk tier** section, and one lane for each group in **Review focus**.
-It prints the counts for the header card of each file. It also tests the helpers for status,
-result, chip, and tier text, and that metadata values show raw HTML as text.
+It prints the counts for the header card of each file, and whether its `Warning` field is a real
+warning. It also tests the helpers for status, result, chip, tier, and warning text, and that
+metadata values show raw HTML as text.
 
 ```text
 gjs review-page/tests/render-check.js review-page/assets <plan-or-packet.md>...
@@ -47,8 +48,9 @@ Open one plan and one packet from a repository with `review-page.py open <file>`
 3. the outline lists each `##` section, the entry of the visible section is marked, and a read
    mark appears after you scroll past the end of a section;
 4. a packet shows colored chips, colored results in the Verification table, and the Review focus
-   lanes with counts;
-5. tables scroll inside their frame, and code blocks keep their line breaks and have syntax colors;
+   lanes in risk order with counts; a `Warning: None…` field shows as a normal field;
+5. tables fit the window with no sideways scroll at 820 px and 1440 px, each row is a card at
+   390 px, and code blocks keep their line breaks and have syntax colors;
 6. **Comment** opens the comment in the margin on a wide window, and below the section on a
    narrow window (390 px); the outline and the action bar show the comment count;
 7. the page is readable in a light theme and in a dark theme, and the theme button changes it;

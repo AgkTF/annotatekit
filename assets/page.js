@@ -290,6 +290,11 @@
     return facts;
   }
 
+  // A "Warning:" field holds a real warning unless it says none, for example "None. The tree is clean."
+  function isRealWarning(value) {
+    return !/^\s*(?:none|no warnings?|nothing|n\/a|-)(?=$|[\s.,;:(])/i.test(String(value));
+  }
+
   function readingMinutes(markdown) {
     const words = String(markdown).split(/\s+/).filter(Boolean).length;
     return Math.max(1, Math.round(words / 230));
@@ -298,7 +303,7 @@
   root.ReviewLogic = {
     esc, safeHref, configure, splitDocument, renderTokens, firstH1, docKind, readIntro,
     statusTone, resultTone, resultColumn, chipTone, riskTier, sectionRole, splitLanes,
-    countItems, documentFacts, readingMinutes,
+    countItems, documentFacts, readingMinutes, isRealWarning,
   };
 
   /* ---------- Part 2: the page. Runs only in a browser. ---------- */
@@ -309,6 +314,7 @@
   const marked = logic.configure(root.marked);
   const boxes = [];
   let links = {};
+  let laneSeq = 0;
   let sent = false;
 
   function el(tag, className, text) {
@@ -377,6 +383,19 @@
     });
   }
 
+  // Each cell gets its column name, for the card layout of tables on narrow screens.
+  function decorateTables(scope) {
+    scope.querySelectorAll('table').forEach((table) => {
+      const headers = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent.trim());
+      table.closest('.table-wrap').classList.add(headers.length >= 4 ? 'is-wide' : 'is-narrow');
+      table.querySelectorAll('tbody tr').forEach((row) => {
+        Array.from(row.children).forEach((cell, index) => {
+          if (headers[index]) cell.dataset.label = headers[index];
+        });
+      });
+    });
+  }
+
   function decorateResults(scope) {
     scope.querySelectorAll('table').forEach((table) => {
       const headers = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent);
@@ -404,6 +423,7 @@
     decorateCode(scope);
     decorateChips(scope);
     decorateResults(scope);
+    decorateTables(scope);
   }
 
   /* ----- Header card ----- */
@@ -413,7 +433,7 @@
     const term = el('dt');
     const value = el('dd');
     const key = field.key.toLowerCase();
-    if (/^warning/.test(key)) {
+    if (/^warning/.test(key) && logic.isRealWarning(plain(field.value))) {
       row.classList.add('is-warning');
       term.append(icon('alert'));
     }
@@ -487,19 +507,32 @@
       const split = logic.splitLanes(data.tokens);
       if (split.lanes.length) {
         body.innerHTML = logic.renderTokens(marked, split.intro, links);
+        const summary = el('nav', 'lane-summary');
+        summary.setAttribute('aria-label', 'Review focus groups, highest risk first');
+        summary.append(el('span', 'eyebrow', 'Highest risk first'));
         const lanes = el('div', 'lanes');
-        for (const lane of split.lanes) {
-          const card = el('section', 'lane tone-' + lane.tone + (lane.count ? '' : ' is-empty'));
+        split.lanes.forEach((lane, rank) => {
+          const id = 'lane-' + (laneSeq += 1);
+          const empty = lane.count ? '' : ' is-empty';
+          const chip = el('a', 'lane-chip tone-' + lane.tone + empty);
+          chip.href = '#' + id;
+          const chipName = el('span');
+          chipName.innerHTML = inline(lane.heading);
+          chip.append(el('span', 'lane-rank', String(rank + 1)), chipName, el('b', '', String(lane.count)));
+          summary.append(chip);
+          const card = el('section', 'lane tone-' + lane.tone + empty);
+          card.id = id;
           const head = el('header', 'lane-head');
           const name = el('span', 'lane-name');
           name.innerHTML = inline(lane.heading);
-          head.append(name, el('span', 'lane-count', String(lane.count)));
+          head.append(el('span', 'lane-rank', String(rank + 1)), name,
+            el('span', 'lane-count', lane.count + (lane.count === 1 ? ' item' : ' items')));
           const content = el('div', 'prose lane-body');
           content.innerHTML = logic.renderTokens(marked, lane.tokens, links);
           card.append(head, content);
           lanes.append(card);
-        }
-        body.append(lanes);
+        });
+        body.append(summary, lanes);
         return body;
       }
     }
@@ -545,7 +578,8 @@
     note.id = id + '-note';
     note.hidden = true;
     const noteHead = el('div', 'note-head');
-    noteHead.append(icon('comment'), el('span', '', 'Your comment'), el('span', 'note-where', '· ' + name));
+    noteHead.append(icon('comment'), el('span', '', 'Your comment'), el('span', 'note-where', '· ' + name),
+      el('span', 'note-edit', 'Edit'));
     const area = el('textarea', 'field note-field');
     area.id = id + '-comment';
     area.rows = 3;
@@ -559,7 +593,9 @@
     const done = el('button', 'btn btn-sm btn-primary', 'Done');
     done.type = 'button';
     actions.append(hint, remove, done);
-    note.append(noteHead, area, text, actions);
+    const noteBody = el('div', 'note-body');
+    noteBody.append(area, text, actions);
+    note.append(noteHead, noteBody);
     section.append(main, note);
 
     const link = el('a', 'ol-link');

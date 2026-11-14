@@ -56,6 +56,7 @@ expectEqual('tier', logic.riskTier(marked.lexer('B: no contract.')).tier, 'B');
 expectEqual('no tier', logic.riskTier(marked.lexer('Because of the contract.')), null);
 expectEqual('tier forms', ['A by the rule: x', 'B (no contract): x', 'Tier C. x', '**B**: x'].map((t) => logic.riskTier(marked.lexer(t)).tier), ['A', 'B', 'C', 'B']);
 expectEqual('tier text', logic.riskTier(marked.lexer('B: no contract.')).text, 'no contract.');
+expectEqual('warning', ['None. The worktree is clean.', 'none.', 'No warnings.', 'n/a', 'installed on 2026-11-13.', 'The review reviewed 5478831.', 'Nonexistent file'].map(logic.isRealWarning), [false, false, false, false, true, true, true]);
 const lanes = logic.splitLanes(marked.lexer('### Read every line\n- None.\n\n### Tests\n- a\n- b\n'));
 expectEqual('lanes', lanes.lanes.map((l) => [l.heading, l.count, l.tone]), [['Read every line', 0, 'danger'], ['Tests', 2, 'success']]);
 
@@ -110,8 +111,10 @@ for (const path of files) {
         laneText = split.lanes.map((l) => l.count).join('/');
       }
     }
+    const warning = intro.meta.find((f) => /^warning/i.test(f.key));
+    const warnText = warning ? (logic.isRealWarning(warning.value) ? ' warning=real' : ' warning=none') : '';
     const facts = logic.documentFacts(parts.sections).map((f) => f.value + ' ' + f.label).join(', ');
-    print((ok ? 'ok   ' : 'BAD  ') + path.split('/').slice(-3).join('/') + '  kind=' + kind.kind + ' meta=' + intro.meta.length + ' tier=' + tier + ' lanes=' + laneText + (facts ? '  [' + facts + ']' : ''));
+    print((ok ? 'ok   ' : 'BAD  ') + path.split('/').slice(-3).join('/') + '  kind=' + kind.kind + ' meta=' + intro.meta.length + ' tier=' + tier + ' lanes=' + laneText + warnText + (facts ? '  [' + facts + ']' : ''));
     print((ok ? 'ok   ' : 'BAD  ') + path.split('/').slice(-3).join('/') + '  sections=' + got.length + ' tables=' + rendered + ' code=' + pres);
   } catch (error) {
     fail(path + ': ' + error + '\n' + error.stack);
