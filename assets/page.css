@@ -364,23 +364,28 @@ code, pre, kbd { font-family: var(--font-mono); }
 
 /* Masthead: the header card */
 .masthead {
+  --mast-pad: var(--sp-8);
   position: relative;
   margin-bottom: var(--sp-10);
-  padding: var(--sp-8) var(--sp-8) var(--sp-6);
-  border: 1px solid var(--border);
+  padding: 0 var(--mast-pad) var(--sp-6);
+  border: 1px solid var(--tone-border);
   border-radius: var(--r-xl);
   background: var(--surface);
   box-shadow: var(--shadow-md);
   overflow: hidden;
 }
-.masthead::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 4px;
-  background: linear-gradient(90deg, var(--tone), color-mix(in oklab, var(--tone) 30%, var(--i-500)));
+/* The tone shows in a tinted header strip, not in a colored border bar. */
+.mast-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin: 0 calc(-1 * var(--mast-pad)) var(--sp-6);
+  padding: var(--sp-3) var(--mast-pad);
+  background: var(--tone-soft);
+  border-bottom: 1px solid var(--tone-border);
 }
-.mast-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-4); }
 .mast-kind { color: var(--tone-text); }
 .mast-badges { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .mast-title {
@@ -1004,7 +1009,8 @@ code, pre, kbd { font-family: var(--font-mono); }
   .outline.open { transform: none; }
   .appbar .tag-mono, .brand { display: none; }
   .doc { padding-top: var(--sp-6); }
-  .masthead { padding: var(--sp-6) var(--sp-5) var(--sp-5); margin-bottom: var(--sp-8); }
+  .masthead { --mast-pad: var(--sp-5); padding-bottom: var(--sp-5); margin-bottom: var(--sp-8); }
+  .mast-top { margin-bottom: var(--sp-5); }
   .mast-title { font-size: var(--text-xl); }
   .meta-row { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
   .section-main { padding-top: var(--sp-8); }
