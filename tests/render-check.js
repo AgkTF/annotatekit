@@ -1,15 +1,32 @@
-// Headless check of the page logic under gjs (SpiderMonkey, no DOM).
-// Usage: gjs review-page/tests/render-check.js <assets dir> <markdown file>...
+// Headless check of the page logic under gjs, node, deno, or bun (no DOM).
+// Usage: <runtime> review-page/tests/render-check.js <assets dir> <markdown file>...
+// (gjs: `gjs render-check.js ...`; node: `node render-check.js ...`; deno: `deno run -A render-check.js ...`)
 // It loads marked and page.js, splits each file, renders each part, and checks the result. It also
 // checks the semantic components: the kind, the metadata, the risk tier, and the focus lanes.
 // It cannot check CSS, layout, or the DOM code of page.js.
-imports.gi.versions.GLib = '2.0';
-const { GLib } = imports.gi;
-const ARGS = ARGV;
+const decoder = new TextDecoder('utf-8');
+let ARGS, read, print, exit;
+if (typeof imports !== 'undefined' && imports.gi) { // gjs
+  imports.gi.versions.GLib = '2.0';
+  const { GLib } = imports.gi;
+  ARGS = ARGV;
+  read = (path) => decoder.decode(GLib.file_get_contents(path)[1]);
+  print = globalThis.print;
+  exit = (code) => imports.system.exit(code);
+} else if (typeof Deno !== 'undefined') {
+  ARGS = Deno.args;
+  read = (path) => Deno.readTextFileSync(path);
+  print = (text) => console.log(text);
+  exit = (code) => Deno.exit(code);
+} else { // node, bun
+  const fs = require('fs');
+  ARGS = process.argv.slice(2);
+  read = (path) => fs.readFileSync(path, 'utf-8');
+  print = (text) => console.log(text);
+  exit = (code) => process.exit(code);
+}
 const assets = ARGS[0];
 const files = ARGS.slice(1);
-const decoder = new TextDecoder('utf-8');
-const read = (path) => decoder.decode(GLib.file_get_contents(path)[1]);
 
 globalThis.window = globalThis;
 (0, eval)(read(assets + '/marked.umd.js'));
@@ -121,4 +138,4 @@ for (const path of files) {
   }
 }
 print(failures ? failures + ' failure(s)' : 'all checks passed');
-imports.system.exit(failures ? 1 : 0);
+exit(failures ? 1 : 0);

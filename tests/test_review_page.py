@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -69,9 +70,13 @@ class Running:
     def load(self):
         status, _, body = request(self.base + "doc")
         assert status == 200, status
-        return json.loads(body)
+        self.doc = json.loads(body)
+        return self.doc
 
     def submit(self, body, **kwargs):
+        """Submit like the page: the body carries the version of the last load. Pass an own version to override."""
+        if isinstance(body, dict) and "version" not in body and getattr(self, "doc", None):
+            body = {**body, "version": self.doc["version"]}
         return request(self.base + "submit", "POST", body, **kwargs)
 
     def close(self):
@@ -115,11 +120,13 @@ class RawHtmlTest(ServerCase):
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
 
     def test_renderer_escapes_html(self):
-        gjs = shutil.which("gjs")
-        if not gjs:
-            self.skipTest("gjs is not installed")
-        done = subprocess.run([gjs, str(SKILL / "tests" / "render-check.js"), str(SKILL / "assets")],
-                              capture_output=True, text=True, timeout=60)
+        # render-check.js runs under gjs, node, deno, or bun. Skip only when none is installed.
+        commands = (("gjs",), ("node",), ("bun",), ("deno", "run", "--allow-read"))
+        command = next((c for c in commands if shutil.which(c[0])), None)
+        if not command:
+            self.skipTest("none of gjs, node, bun, deno is installed")
+        done = subprocess.run([shutil.which(command[0]), *command[1:], str(SKILL / "tests" / "render-check.js"),
+                               str(SKILL / "assets")], capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
@@ -200,6 +207,14 @@ class TokenTest(ServerCase):
         self.assertEqual(status, 403)
         self.assertFalse(run.review.finished.is_set())
 
+    def test_post_origin_accepts_the_same_names_as_the_host(self):
+        run = self.start()
+        run.load()
+        port = run.review.port
+        status, _, _ = run.submit({"decision": "approve"},
+                                  headers={"Host": f"localhost:{port}", "Origin": f"http://localhost:{port}"})
+        self.assertEqual(status, 200)
+
     def test_form_content_type_is_refused(self):
         run = self.start()
         run.load()
@@ -275,8 +290,12 @@ class SubmitTest(ServerCase):
         run.load()
         for body in ([], {"decision": "maybe"}, {"decision": "approve", "sections": "x"},
                      {"decision": "approve", "sections": [{"heading": 1, "comment": "x"}]},
-                     b"not json"):
-            self.assertEqual(run.submit(body)[0], 400, body)
+                     {"decision": ["approve"]}, {"decision": "approve", "sections": [["x"]]},
+                     b"not json", b"\xff\xfe{}", b"[" * 100_000 + b"]" * 100_000):
+            status, headers, raw = run.submit(body)
+            self.assertEqual(status, 400, body)
+            self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
+            self.assertFalse(json.loads(raw)["ok"])
         self.assertFalse(run.review.finished.is_set())
 
     def test_submit_before_the_page_loaded_the_file_is_refused(self):
@@ -300,6 +319,33 @@ class VersionTest(ServerCase):
         self.assertTrue(json.loads(body)["warning"])
         self.assertIn("Warning: the file changed after the page opened.", run.review.reply)
         self.assertIn(f"Version: {doc['version']}", run.review.reply)
+
+    def test_second_tab_does_not_hide_the_change_from_the_first_page(self):
+        run = self.start()
+        first = run.load()
+        run.file.write_text(HOSTILE + "\nChanged after the first tab loaded.\n", encoding="utf-8")
+        second = run.load()  # a second tab or a reload
+        self.assertNotEqual(first["version"], second["version"])
+        status, _, body = run.submit({"decision": "approve", "version": first["version"]})
+        self.assertEqual(status, 200)
+        answer = json.loads(body)
+        self.assertEqual(answer["version"], first["version"])
+        self.assertTrue(answer["warning"])
+        self.assertIn(f"Version: {first['version']}", run.review.reply)
+        self.assertIn("Warning: the file changed after the page opened.", run.review.reply)
+
+    def test_submit_without_a_valid_version_gets_a_warning(self):
+        for version in (None, 5, "not-a-version", "ABCDEF123456"):
+            with self.subTest(version=version):
+                run = self.start()
+                run.load()
+                body = {"decision": "approve"}
+                if version is not None:
+                    body["version"] = version
+                run.doc = None  # send the body as it is
+                status, _, raw = run.submit(body)
+                self.assertEqual(status, 200)
+                self.assertTrue(json.loads(raw)["warning"])
 
     def test_reload_after_a_change_clears_the_warning(self):
         run = self.start()
@@ -326,6 +372,18 @@ class StopTest(ServerCase):
         self.assertEqual(run.result, [True])
         with self.assertRaises(urllib.error.URLError):
             urllib.request.urlopen(run.base + "doc", timeout=2)
+
+    def test_server_stops_when_the_response_write_fails(self):
+        run = self.start()
+        run.load()
+        # The client resets the connection after the submit: the response write raises.
+        with unittest.mock.patch.object(rp.Handler, "send_json", side_effect=ConnectionResetError):
+            with self.assertRaises(OSError):  # the server closes the connection with no response
+                run.submit({"decision": "approve"})
+            run.thread.join(10)
+        self.assertTrue(run.review.finished.is_set())
+        self.assertFalse(run.thread.is_alive())
+        self.assertEqual(run.result, [True])
 
     def test_second_submit_gets_409_while_the_server_is_still_up(self):
         run = self.start()

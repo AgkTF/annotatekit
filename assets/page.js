@@ -314,6 +314,7 @@
   const marked = logic.configure(root.marked);
   const boxes = [];
   let links = {};
+  let shownVersion = null; // the version that this page showed; the submit sends it
   let laneSeq = 0;
   let sent = false;
 
@@ -800,6 +801,7 @@
         .filter((box) => box.area.value.trim())
         .map((box) => ({ heading: box.heading, comment: box.area.value })),
       general: $('general').value,
+      version: shownVersion,
     };
     try {
       const response = await fetch('submit', {
@@ -807,7 +809,12 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const answer = await response.json();
+      let answer = null;
+      try {
+        answer = await response.json();
+      } catch (parseError) {
+        throw new Error('The server answered with status ' + response.status + ' and no JSON.');
+      }
       if (!response.ok) throw new Error(answer.error || 'The server refused the reply.');
       lockPage();
       showReceipt(answer);
@@ -824,6 +831,7 @@
     const response = await fetch('doc');
     if (!response.ok) throw new Error('The server cannot read the file (' + response.status + ').');
     const doc = await response.json();
+    shownVersion = doc.version;
     const parts = logic.splitDocument(marked, doc.markdown);
     links = parts.links;
     const intro = logic.readIntro(parts.intro);

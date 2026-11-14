@@ -20,6 +20,7 @@ Exit 3: FILE is missing, is not a regular file, is too large, or cannot be read.
 Exit 4: --deliver hc, and HC_TERMINAL_ID is not set.
 Exit 5: no reply in 24 hours (stdout). The server stopped.
 Exit 6: the server could not start.
+Exit 130: the user interrupted the command (Ctrl-C, stdout).
 """
 import argparse
 import hashlib
@@ -73,6 +74,7 @@ MAX_REPLY_BYTES = 100_000
 TIMEOUT_SECONDS = 24 * 60 * 60
 HC_TIMEOUT_SECONDS = 120
 DECISIONS = {"approve": "APPROVED", "changes": "CHANGES REQUESTED"}
+VERSION = re.compile(r"[0-9a-f]{12}")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ]")
 
 
@@ -117,11 +119,14 @@ def format_reply(path, version, decision, warning, comments):
 
 
 def parse_submission(payload):
-    """Validate the JSON body. Return (decision, comments)."""
+    """Validate the JSON body. Return (decision, comments, version).
+
+    `version` is the version that the page showed, or None when the body has no valid one.
+    """
     if not isinstance(payload, dict):
         raise ReplyError(400, "The body must be a JSON object.")
     decision = payload.get("decision")
-    if decision not in DECISIONS:
+    if not isinstance(decision, str) or decision not in DECISIONS:
         raise ReplyError(400, "The decision must be approve or changes.")
     sections = payload.get("sections", [])
     general = payload.get("general", "")
@@ -138,7 +143,10 @@ def parse_submission(payload):
         comments.append((None, general))
     if decision == "changes" and not comments:
         raise ReplyError(400, "Request changes needs one comment or more.")
-    return decision, comments
+    version = payload.get("version")
+    if not (isinstance(version, str) and VERSION.fullmatch(version)):
+        version = None
+    return decision, comments, version
 
 
 class Review:
@@ -156,6 +164,14 @@ class Review:
         self.lock = threading.Lock()
         self.finished = threading.Event()
         self.port = None
+
+    def hosts(self):
+        """The Host values that the server accepts."""
+        return (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
+
+    def origins(self):
+        """The Origin values that the server accepts: the same names as the Host values."""
+        return tuple(f"http://{host}" for host in self.hosts())
 
     @property
     def target_label(self):
@@ -181,7 +197,7 @@ class Review:
 
     def submit(self, payload):
         """Build and deliver the reply. Return the JSON answer for the page."""
-        decision, comments = parse_submission(payload)
+        decision, comments, version = parse_submission(payload)
         with self.lock:
             if self.finished.is_set():
                 raise ReplyError(409, "A reply was already sent.")
@@ -191,8 +207,11 @@ class Review:
                 _, current = self.read_file()
             except OSError:
                 current = None
-            warning = current != self.shown_version
-            reply = format_reply(self.path, self.shown_version, decision, warning, comments)
+            # Name the version that the submitting page showed. A body with no valid version
+            # gets the last version that any page loaded, and a warning.
+            shown = version or self.shown_version
+            warning = version is None or current != shown
+            reply = format_reply(self.path, shown, decision, warning, comments)
             if len(reply.encode("utf-8")) > MAX_REPLY_BYTES:
                 raise ReplyError(413, "The reply is too long. Shorten the comments.")
             self.deliver_reply(reply)
@@ -202,7 +221,7 @@ class Review:
         return {
             "ok": True,
             "decision": DECISIONS[decision],
-            "version": self.shown_version,
+            "version": shown,
             "warning": warning,
             "target": self.target,
         }
@@ -254,8 +273,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def route(self):
         """Return the path after the token, or None when the request is refused."""
-        port = self.review.port
-        if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+        if self.headers.get("Host") not in self.review.hosts():
             self.send_text(403, "Forbidden: wrong host.")
             return None
         path = self.path.split("?", 1)[0].split("#", 1)[0]
@@ -297,7 +315,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_text(404, "Not found.")
             return
         origin = self.headers.get("Origin")
-        if origin is not None and origin != f"http://127.0.0.1:{self.review.port}":
+        if origin is not None and origin not in self.review.origins():
             self.send_text(403, "Forbidden: wrong origin.")
             return
         if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
@@ -312,14 +330,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_text(413, "The body is too large.")
             return
         try:
-            payload = json.loads(self.rfile.read(length))
-            self.send_json(200, self.review.submit(payload))
-        except json.JSONDecodeError:
-            self.send_json(400, {"ok": False, "error": "The body is not valid JSON."})
-        except ReplyError as error:
-            self.send_json(error.status, {"ok": False, "error": error.message})
-        if self.review.finished.is_set():
-            self.server.stop = True
+            try:
+                payload = json.loads(self.rfile.read(length))
+                answer = self.review.submit(payload)
+            except (ValueError, RecursionError):  # bad JSON, invalid UTF-8, or nesting too deep
+                self.send_json(400, {"ok": False, "error": "The body is not valid JSON."})
+            except ReplyError as error:
+                self.send_json(error.status, {"ok": False, "error": error.message})
+            else:
+                self.send_json(200, answer)
+        finally:
+            # Stop after the reply is recorded, also when the response write fails.
+            if self.review.finished.is_set():
+                self.server.stop = True
 
     def refuse(self):
         if self.route() is not None:
@@ -362,7 +385,7 @@ def start(path, deliver="stdout", title=None):
         if not path.is_file():
             raise OSError("not a regular file")
         if path.stat().st_size > MAX_FILE_BYTES:
-            raise OSError("the file is larger than 5 MB")
+            raise OSError(f"the file is larger than {MAX_FILE_BYTES // 1_000_000} MB")
         path.read_bytes()
     except OSError as error:
         print(f"review-page: cannot use {path}: {error}", file=sys.stderr)
