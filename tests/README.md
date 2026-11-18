@@ -60,6 +60,30 @@ waits for the user.
 Run the same request with `review-page` not linked. Pass when the agent gives the file path and
 asks for the reply in chat.
 
+## 9. Comments on a passage, a list item, and a table row
+
+Open a plan with a section that has a paragraph, a list, a table, and a code block. Set
+`BROWSER=true` and open the printed URL in a browser tool such as Playwright, at 1440 px and at
+820 px. Pass when:
+
+1. a text selection in the paragraph shows a **Comment** button below it; a selection across two
+   sections, or inside the code block, shows no button;
+2. the button opens a card with a `Quote` badge and the selected text, and the page highlights the
+   passage;
+3. pointing to a list item or a table row shows its comment button; the card shows `Item · line N`
+   or `Row · line N` and the text, and the page highlights the item or the row; the button of an
+   item that has a comment opens the same card again;
+4. three comments in one section show three cards, in document order, in the margin at 1440 px and
+   below the section at 820 px; the outline entry of the section shows 3;
+5. the highlights and the cards are readable in a light theme and in a dark theme, with no
+   sideways scroll;
+6. after **Request changes**, the reply has, in document order:
+   `Section "H", quote "<text>": c`, `Section "H", item "<text>" (line N): c`, and
+   `Section "H", row "<cell> | <cell>" (line N): c`, and each N is the line of the item or the row
+   in the file;
+7. the cards are read-only after the submit, the browser console shows no error, and the page sends
+   no request outside `127.0.0.1`.
+
 ## Automated checks
 
 ```text
@@ -70,6 +94,8 @@ The tests start the real server on a free port. They cover these cases:
 
 - raw HTML in the file, and the CSP header;
 - the reply format for each decision, and Request changes without a comment;
+- the anchor of a comment (quote, item, row) in the reply line, with and without a line, and bad
+  anchors (wrong kind, empty or too long text, bad line, not an object), which get 400;
 - a missing or wrong token (403), and the `Host` and `Origin` checks;
 - bad bodies (invalid JSON, invalid UTF-8, deep nesting, wrong types), which get a 400 JSON answer;
 - the version that the submitting page showed, and the warning when the file changed;
@@ -90,13 +116,16 @@ blocks is the same in the file and in the rendered HTML. It also checks the sema
 the kind of document from the `#` heading, three or more metadata fields in a plan or packet, a
 risk tier letter in each **Risk tier** section, and one lane for each group in **Review focus**.
 It prints the counts for the header card of each file, and whether its `Warning` field is a real
-warning. It also tests the helpers for status, result, chip, tier, and warning text, and that
+warning. It also checks `sourceLines`: each list item and each table row gets a line, and that line
+in the file holds the item or the row. A built-in sample covers nested lists, a list in a quote, a
+table in a list item, a code fence, and CRLF line ends. It also tests the helpers for status, result, chip, tier, and warning text, and that
 metadata values show raw HTML as text.
 
 ```text
 node review-page/tests/render-check.js review-page/assets <plan-or-packet.md>...
 ```
 
-Limit: this check does not test CSS, layout, or the DOM code of `page.js`. Use scenario 1 for them.
+Limit: this check does not test CSS, layout, or the DOM code of `page.js`. Use scenarios 1 and 9 for
+them.
 For screenshots with a browser tool such as Playwright, set `BROWSER=true` and open the printed URL
 in the tool.
