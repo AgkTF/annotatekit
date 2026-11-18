@@ -60,19 +60,22 @@ waits for the user.
 Run the same request with `review-page` not linked. Pass when the agent gives the file path and
 asks for the reply in chat.
 
-## 9. Comments on a passage, a list item, and a table row
+## 9. Comments on selected text, a list item, and a table row
 
-Open a plan with a section that has a paragraph, a list, a table, and a code block. Set
+Open a plan with a section that has a paragraph, a list, a table with a `\|` in a cell, and a code
+block, and a second section with a code block between two paragraphs. Set
 `BROWSER=true` and open the printed URL in a browser tool such as Playwright, at 1440 px and at
 820 px. Pass when:
 
-1. a text selection in the paragraph shows a **Comment** button below it; a selection across two
+1. selected text in the paragraph shows a **Comment** button below it; selected text across two
    sections, or inside the code block, shows no button;
 2. the button opens a card with a `Quote` badge and the selected text, and the page highlights the
-   passage;
+   selected text; selected text across the code block of the second section has no language
+   label in its quote;
 3. pointing to a list item or a table row shows its comment button; the card shows `Item · line N`
    or `Row · line N` and the text, and the page highlights the item or the row; the button of an
-   item that has a comment opens the same card again;
+   item that has a comment opens the same card again; the row text shows a pipe in a cell as
+   `\|`; after **Remove**, the button of the row is not marked;
 4. three comments in one section show three cards, in document order, in the margin at 1440 px and
    below the section at 820 px; the outline entry of the section shows 3;
 5. the highlights and the cards are readable in a light theme and in a dark theme, with no
@@ -94,8 +97,9 @@ The tests start the real server on a free port. They cover these cases:
 
 - raw HTML in the file, and the CSP header;
 - the reply format for each decision, and Request changes without a comment;
-- the anchor of a comment (quote, item, row) in the reply line, with and without a line, and bad
-  anchors (wrong kind, empty or too long text, bad line, not an object), which get 400;
+- the anchor of a comment (quote, item, row) in the reply line, with and without a line, and an
+  escaped double quote; bad anchors (wrong kind, empty or too long text, bad line, not an object)
+  get 400;
 - a missing or wrong token (403), and the `Host` and `Origin` checks;
 - bad bodies (invalid JSON, invalid UTF-8, deep nesting, wrong types), which get a 400 JSON answer;
 - the version that the submitting page showed, and the warning when the file changed;
@@ -110,16 +114,17 @@ It checks that the renderer shows raw HTML as text.
 
 ## Render check of real files
 
-`render-check.js` loads `marked` and `page.js` in `gjs`, `node`, `bun`, or `deno`. These runtimes have no DOM. For each file it checks
-that every `##` section outside a code fence appears once, and that the number of tables and code
-blocks is the same in the file and in the rendered HTML. It also checks the semantic components:
-the kind of document from the `#` heading, three or more metadata fields in a plan or packet, a
-risk tier letter in each **Risk tier** section, and one lane for each group in **Review focus**.
-It prints the counts for the header card of each file, and whether its `Warning` field is a real
-warning. It also checks `sourceLines`: each list item and each table row gets a line, and that line
-in the file holds the item or the row. A built-in sample covers nested lists, a list in a quote, a
-table in a list item, a code fence, and CRLF line ends. It also tests the helpers for status, result, chip, tier, and warning text, and that
-metadata values show raw HTML as text.
+`render-check.js` loads `marked` and `page.js` in `gjs`, `node`, `bun`, or `deno`. These runtimes
+have no DOM. For each file it checks that every `##` section outside a code fence appears once, and
+that the number of tables and code blocks is the same in the file and in the rendered HTML. It also
+checks the semantic components: the kind of document from the `#` heading, three or more metadata
+fields in a plan or packet, a risk tier letter in each **Risk tier** section, and one lane for each
+group in **Review focus**. It prints the counts for the header card of each file, and whether its
+`Warning` field is a real warning. It also checks `sourceLines`: each list item and each table row
+gets a line, and that line in the file holds the item or the row. Built-in samples cover nested
+lists, a list in a quote, a table in a list item, a code fence, CRLF line ends, task items, and
+paragraphs that hide a list marker in a continuation line. It also tests the helpers for status,
+result, chip, tier, and warning text, and that metadata values show raw HTML as text.
 
 ```text
 node review-page/tests/render-check.js review-page/assets <plan-or-packet.md>...
