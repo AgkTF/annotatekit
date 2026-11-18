@@ -233,7 +233,7 @@ class ReplyFormatTest(unittest.TestCase):
 
     def test_changes_with_section_and_general_comments(self):
         text = rp.format_reply("/tmp/plan.md", "abc123abc123", "changes", False,
-                               [("Approach", "Too vague."), (None, "Add a risk row.\nAnd a test.")])
+                               [("Approach", None, "Too vague."), (None, None, "Add a risk row.\nAnd a test.")])
         self.assertEqual(text, "\n".join([
             "[review-page] /tmp/plan.md",
             "Version: abc123abc123",
@@ -249,9 +249,35 @@ class ReplyFormatTest(unittest.TestCase):
         self.assertEqual(text.splitlines()[3], "Warning: the file changed after the page opened.")
 
     def test_control_characters_are_removed(self):
-        text = rp.format_reply("/tmp/p.md", "v", "changes", False, [("A\x1b[2J\nB", "x\x1b[31my")])
+        text = rp.format_reply("/tmp/p.md", "v", "changes", False, [("A\x1b[2J\nB", None, "x\x1b[31my")])
         self.assertNotIn("\x1b", text)
         self.assertIn('Section "A [2J B"', text)
+
+    def comment_line(self, anchor):
+        text = rp.format_reply("/tmp/p.md", "v", "changes", False, [("Approach", anchor, "Say why.")])
+        return text.splitlines()[-1]
+
+    def test_quote_anchor_has_no_line(self):
+        self.assertEqual(self.comment_line({"kind": "quote", "text": "one comment box", "line": None}),
+                         '1. Section "Approach", quote "one comment box": Say why.')
+
+    def test_item_anchor_with_a_line(self):
+        self.assertEqual(self.comment_line({"kind": "item", "text": "Check the token", "line": 12}),
+                         '1. Section "Approach", item "Check the token" (line 12): Say why.')
+
+    def test_row_anchor_with_a_line(self):
+        self.assertEqual(self.comment_line({"kind": "row", "text": "a | b", "line": 40}),
+                         '1. Section "Approach", row "a | b" (line 40): Say why.')
+
+    def test_item_and_row_anchors_without_a_line(self):
+        self.assertEqual(self.comment_line({"kind": "item", "text": "x", "line": None}),
+                         '1. Section "Approach", item "x": Say why.')
+        self.assertEqual(self.comment_line({"kind": "row", "text": "a | b", "line": None}),
+                         '1. Section "Approach", row "a | b": Say why.')
+
+    def test_anchor_text_is_one_line(self):
+        line = self.comment_line({"kind": "quote", "text": "two\nlines\x1b[2J", "line": None})
+        self.assertEqual(line, '1. Section "Approach", quote "two lines [2J": Say why.')
 
 
 class SubmitTest(ServerCase):
@@ -297,6 +323,64 @@ class SubmitTest(ServerCase):
             self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
             self.assertFalse(json.loads(raw)["ok"])
         self.assertFalse(run.review.finished.is_set())
+
+    def test_anchored_comments_keep_their_order_and_name_the_anchor(self):
+        run = self.start()
+        run.load()
+        sections = [
+            {"heading": "One", "comment": "Whole section."},
+            {"heading": "One", "comment": "Why?", "anchor": {"kind": "quote", "text": "alert(1)"}},
+            {"heading": "One", "comment": "Drop it.", "anchor": {"kind": "item", "text": "first", "line": 7}},
+            {"heading": "Two", "comment": "Wrong.", "anchor": {"kind": "row", "text": "a | b", "line": 12}},
+            {"heading": "Two", "comment": "Plain.", "anchor": None},
+        ]
+        status, _, body = run.submit({"decision": "changes", "sections": sections, "general": "All."})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(run.review.reply.splitlines()[4:], [
+            '1. Section "One": Whole section.',
+            '2. Section "One", quote "alert(1)": Why?',
+            '3. Section "One", item "first" (line 7): Drop it.',
+            '4. Section "Two", row "a | b" (line 12): Wrong.',
+            '5. Section "Two": Plain.',
+            "6. General: All.",
+        ])
+
+    def test_anchor_with_an_empty_comment_is_dropped(self):
+        run = self.start()
+        run.load()
+        sections = [{"heading": "One", "comment": " \n", "anchor": {"kind": "quote", "text": "x"}}]
+        status, _, _ = run.submit({"decision": "approve", "sections": sections})
+        self.assertEqual(status, 200)
+        self.assertNotIn("quote", run.review.reply)
+
+    def test_bad_anchors_are_refused(self):
+        run = self.start()
+        run.load()
+        long_text = "x" * (rp.MAX_ANCHOR_TEXT + 1)
+        for anchor in ("quote", ["quote", "x"], 5,
+                       {"kind": "word", "text": "x"}, {"kind": None, "text": "x"}, {"text": "x"},
+                       {"kind": "quote"}, {"kind": "quote", "text": 5}, {"kind": "quote", "text": " \n "},
+                       {"kind": "quote", "text": long_text},
+                       {"kind": "quote", "text": "x", "line": 3},
+                       {"kind": "item", "text": "x", "line": 0}, {"kind": "item", "text": "x", "line": -2},
+                       {"kind": "item", "text": "x", "line": "3"}, {"kind": "item", "text": "x", "line": 2.5},
+                       {"kind": "row", "text": "x", "line": True},
+                       {"kind": "row", "text": "x", "line": rp.MAX_LINE + 1}):
+            with self.subTest(anchor=anchor):
+                sections = [{"heading": "One", "comment": "c", "anchor": anchor}]
+                status, _, raw = run.submit({"decision": "changes", "sections": sections})
+                self.assertEqual(status, 400)
+                self.assertIn("anchor", json.loads(raw)["error"])
+        self.assertFalse(run.review.finished.is_set())
+
+    def test_longest_anchor_text_is_accepted(self):
+        run = self.start()
+        run.load()
+        text = "y" * (rp.MAX_ANCHOR_TEXT - 1) + "…"
+        sections = [{"heading": "One", "comment": "c", "anchor": {"kind": "item", "text": text, "line": rp.MAX_LINE}}]
+        status, _, _ = run.submit({"decision": "changes", "sections": sections})
+        self.assertEqual(status, 200)
+        self.assertIn(f'item "{text}" (line {rp.MAX_LINE})', run.review.reply)
 
     def test_submit_before_the_page_loaded_the_file_is_refused(self):
         run = self.start()

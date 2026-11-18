@@ -76,6 +76,9 @@ HC_TIMEOUT_SECONDS = 120
 DECISIONS = {"approve": "APPROVED", "changes": "CHANGES REQUESTED"}
 VERSION = re.compile(r"[0-9a-f]{12}")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ]")
+ANCHOR_KINDS = ("quote", "item", "row")
+MAX_ANCHOR_TEXT = 201  # the page keeps the first 200 characters and adds "…"
+MAX_LINE = 10_000_000
 
 
 class ReplyError(Exception):
@@ -101,7 +104,11 @@ def file_version(data):
 
 
 def format_reply(path, version, decision, warning, comments):
-    """Build the reply text. `comments` is a list of (label, text); label is None for General."""
+    """Build the reply text.
+
+    `comments` is a list of (heading, anchor, text). `heading` is None for General. `anchor` is
+    None, or a dict with `kind`, `text`, and `line` (None for no line).
+    """
     lines = [
         f"[review-page] {one_line(path)}",
         f"Version: {version}",
@@ -111,11 +118,34 @@ def format_reply(path, version, decision, warning, comments):
         lines.append("Warning: the file changed after the page opened.")
     if comments:
         lines.append("")
-    for number, (heading, text) in enumerate(comments, 1):
+    for number, (heading, anchor, text) in enumerate(comments, 1):
         body = multi_line(text).replace("\n", "\n   ")
         label = "General" if heading is None else f'Section "{one_line(heading)}"'
+        if anchor:
+            label += f', {anchor["kind"]} "{one_line(anchor["text"])}"'
+            if anchor.get("line") is not None:
+                label += f' (line {anchor["line"]})'
         lines.append(f"{number}. {label}: {body}")
     return "\n".join(lines)
+
+
+def parse_anchor(anchor):
+    """Validate the anchor of a section entry. Return None or {kind, text, line}."""
+    if anchor is None:
+        return None
+    if not isinstance(anchor, dict):
+        raise ReplyError(400, "An anchor must be a JSON object.")
+    kind, text, line = anchor.get("kind"), anchor.get("text"), anchor.get("line")
+    if not isinstance(kind, str) or kind not in ANCHOR_KINDS:
+        raise ReplyError(400, "The anchor kind must be quote, item, or row.")
+    if not isinstance(text, str) or not one_line(text) or len(text) > MAX_ANCHOR_TEXT:
+        raise ReplyError(400, f"The anchor text must have 1 to {MAX_ANCHOR_TEXT} characters.")
+    if line is not None:
+        # A quote has no line: a selection can cross formatting, so its line can be wrong.
+        if kind == "quote" or isinstance(line, bool) or not isinstance(line, int) \
+                or not 1 <= line <= MAX_LINE:
+            raise ReplyError(400, "The anchor line must be a positive whole number, for an item or a row.")
+    return {"kind": kind, "text": text, "line": line}
 
 
 def parse_submission(payload):
@@ -137,10 +167,11 @@ def parse_submission(payload):
         if not isinstance(item, dict) or not isinstance(item.get("heading"), str) \
                 or not isinstance(item.get("comment"), str):
             raise ReplyError(400, "A section entry is not valid.")
+        anchor = parse_anchor(item.get("anchor"))
         if multi_line(item["comment"]):
-            comments.append((item["heading"], item["comment"]))
+            comments.append((item["heading"], anchor, item["comment"]))
     if multi_line(general):
-        comments.append((None, general))
+        comments.append((None, None, general))
     if decision == "changes" and not comments:
         raise ReplyError(400, "Request changes needs one comment or more.")
     version = payload.get("version")
