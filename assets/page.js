@@ -64,11 +64,18 @@
   }
 
   // The 1-based source line of each list item and table row, in document order. It finds the
-  // `raw` text of each token in the source, from the position of its parent. A nested token has
-  // less indentation in its `raw` text than in the source, so the search falls back to the first
-  // line of `raw`. Each list item token gets `line`, and each table token gets the line of its
-  // header row: body row k is on line + 2 + k, because a GFM table row is one line. Returns
-  // [{ kind: 'item' | 'row', line, token }], where token is the list item or the row of cells.
+  // `raw` text of each token in the source, line by line, from the end of the token before it.
+  // A nested token has less indentation in its `raw` text than in the source, so each line is
+  // found without its leading and trailing space. Only blank space and quote marks (`>`) can come
+  // between two found lines, and a list marker before the first token of an item. When a line is
+  // not found, that token, its children, and the tokens after it at the same level get no line:
+  // no line is better than a wrong line. Each list item token gets `line`, and each table token
+  // gets the line of its header row: body row k is on line + 2 + k, because a GFM table row is
+  // one line. Returns [{ kind: 'item' | 'row', line, token }], where token is the list item or
+  // the row of cells.
+  const GAP = /^[\s>]*$/;
+  const MARKER_GAP = /^[\s>]*(?:[-*+]|\d{1,9}[.)])\s*$/;
+
   function sourceLines(marked, markdown, tokens) {
     const source = String(markdown).replace(/\r\n|\r/g, '\n');
     const starts = [0];
@@ -82,40 +89,49 @@
       }
       return low + 1;
     };
-    const find = (raw, from) => {
-      if (!raw) return null;
-      const at = source.indexOf(raw, from);
-      if (at >= 0) return { at, end: at + raw.length };
-      const first = raw.split('\n')[0].trim();
-      const near = first ? source.indexOf(first, from) : -1;
-      return near >= 0 ? { at: near, end: near + first.length } : null;
+    // The place of `raw` from `from`: { at, end }, or null when a line is missing or the text
+    // between two lines is more than blank space and quote marks.
+    const find = (raw, from, firstGap) => {
+      let at = -1;
+      let end = from;
+      for (const line of String(raw || '').split('\n')) {
+        const text = line.trim();
+        if (!text) continue;
+        const found = source.indexOf(text, end);
+        if (found < 0) return null;
+        const gap = source.slice(end, found);
+        if (!(GAP.test(gap) || (at < 0 && firstGap && firstGap.test(gap)))) return null;
+        if (at < 0) at = found;
+        end = found + text.length;
+      }
+      return { at: at < 0 ? from : at, end };
     };
     const entries = [];
-    const walk = (list, from) => {
+    const walk = (list, from, firstGap) => {
       let cursor = from;
       for (const token of list) {
-        const found = find(token.raw, cursor);
-        if (!found) continue;
+        const found = find(token.raw, cursor, cursor === from ? firstGap : null);
+        if (!found) return;
         if (token.type === 'list') {
           let next = found.at;
           for (const item of token.items) {
-            const place = find(item.raw, next);
-            if (!place) continue;
+            const place = find(item.raw, next, null);
+            if (!place) break;
             item.line = lineOf(place.at);
             entries.push({ kind: 'item', line: item.line, token: item });
-            walk(item.tokens || [], place.at);
+            walk(item.tokens || [], place.at, MARKER_GAP);
             next = place.end;
           }
         } else if (token.type === 'table') {
           token.line = lineOf(found.at);
           token.rows.forEach((row, k) => entries.push({ kind: 'row', line: token.line + 2 + k, token: row }));
         } else if (token.type === 'blockquote') {
-          walk(token.tokens || [], found.at);
+          walk(token.tokens || [], found.at, null);
         }
         cursor = found.end;
       }
     };
-    walk(tokens || marked.lexer(source), 0);
+    walk(tokens || marked.lexer(source), 0, null);
     return entries;
   }
 

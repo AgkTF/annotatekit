@@ -98,6 +98,11 @@ expectEqual('source lines', linesOf(sample), [
   'item 5', 'item 6', 'item 7', 'item 8', 'item 10', 'item 12', 'item 14', 'row 18', 'row 19',
   'item 21', 'item 22', 'item 24', 'row 28', 'item 34',
 ]);
+// A wrong line is worse than no line: a dedented paragraph must not move the search back.
+expectEqual('source lines probe 1', linesOf('- Step one\n  Use the `- x` flag.\n  - x\n'), ['item 1', 'item 3']);
+expectEqual('source lines probe 2', linesOf('- p\n  text line one\n  run a - q here\n  - q\n    - r\n'), ['item 1', 'item 4', 'item 5']);
+expectEqual('source lines task and wide items', linesOf('- [ ] task\n- [x] done\n  more\n\n1.  wide\n    next\n\n    para\n'), ['item 1', 'item 2', 'item 5']);
+expectEqual('source lines text later in the file', linesOf('- a\n  b\n  - c\n\na\nb\n\n- c\n'), ['item 1', 'item 3', 'item 8']);
 expectEqual('source lines CRLF', linesOf('## A\r\n\r\n- a\r\n- b\r\n\r\n| x |\r\n| - |\r\n| y |\r\n'), ['item 3', 'item 4', 'row 8']);
 const itemSource = '## A\n\n- a\n  - b\n';
 const itemParts = logic.splitDocument(marked, itemSource);
