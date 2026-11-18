@@ -275,6 +275,14 @@ class ReplyFormatTest(unittest.TestCase):
         self.assertEqual(self.comment_line({"kind": "row", "text": "a | b", "line": None}),
                          '1. Section "Approach", row "a | b": Say why.')
 
+    def test_double_quote_in_anchor_text_is_escaped(self):
+        self.assertEqual(self.comment_line({"kind": "item", "text": 'say "hi"', "line": 5}),
+                         '1. Section "Approach", item "say \\"hi\\"" (line 5): Say why.')
+
+    def test_escaped_pipe_in_row_text_stays(self):
+        self.assertEqual(self.comment_line({"kind": "row", "text": "a \\| b | c", "line": 9}),
+                         '1. Section "Approach", row "a \\| b | c" (line 9): Say why.')
+
     def test_anchor_text_is_one_line(self):
         line = self.comment_line({"kind": "quote", "text": "two\nlines\x1b[2J", "line": None})
         self.assertEqual(line, '1. Section "Approach", quote "two lines [2J": Say why.')

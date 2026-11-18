@@ -107,7 +107,8 @@ def format_reply(path, version, decision, warning, comments):
     """Build the reply text.
 
     `comments` is a list of (heading, anchor, text). `heading` is None for General. `anchor` is
-    None, or a dict with `kind`, `text`, and `line` (None for no line).
+    None, or a dict with `kind`, `text`, and `line` (None for no line). A double quote in the
+    anchor text becomes \\", so the text between the quotes is clear.
     """
     lines = [
         f"[review-page] {one_line(path)}",
@@ -122,7 +123,8 @@ def format_reply(path, version, decision, warning, comments):
         body = multi_line(text).replace("\n", "\n   ")
         label = "General" if heading is None else f'Section "{one_line(heading)}"'
         if anchor:
-            label += f', {anchor["kind"]} "{one_line(anchor["text"])}"'
+            quoted = one_line(anchor["text"]).replace('"', '\\"')
+            label += f', {anchor["kind"]} "{quoted}"'
             if anchor.get("line") is not None:
                 label += f' (line {anchor["line"]})'
         lines.append(f"{number}. {label}: {body}")

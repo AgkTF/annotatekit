@@ -650,7 +650,7 @@
     const button = el('button', 'cbtn');
     button.type = 'button';
     button.setAttribute('aria-expanded', 'false');
-    button.setAttribute('aria-controls', id + '-note');
+    button.setAttribute('aria-controls', id + '-notes');
     const label = el('span', 'cbtn-label', 'Comment');
     button.append(icon('comment'), label);
     button.setAttribute('aria-label', 'Comment on ' + name);
@@ -659,6 +659,7 @@
     const sentinel = el('span', 'sentinel');
     main.append(head, body, sentinel);
     const notes = el('div', 'notes');
+    notes.id = id + '-notes';
     section.append(main, notes);
 
     const link = el('a', 'ol-link');
@@ -722,7 +723,8 @@
         const cells = Array.from(row.children);
         if (!cells.length) return;
         row.dataset.line = String(start + 2 + k);
-        const text = logic.anchorText(cells.map((cell) => cell.textContent.trim()).join(' | '));
+        // A pipe inside a cell is written as \\|, the Markdown form, so it does not look like a cell border.
+        const text = logic.anchorText(cells.map((cell) => cell.textContent.trim().replace(/\|/g, '\\|')).join(' | '));
         const place = cells[cells.length - 1];
         place.classList.add('anchor-cell');
         targets.push({ kind: 'row', node: row, place, text, line: start + 2 + k });
@@ -735,6 +737,7 @@
       target.place.append(button);
       button.addEventListener('click', (event) => {
         event.stopPropagation();
+        if (sent) return;
         const existing = box.comments.find((comment) => comment.target === target.node);
         const range = document.createRange();
         range.selectNodeContents(target.node);
@@ -835,6 +838,7 @@
     box.comments.splice(box.comments.indexOf(comment), 1);
     comment.card.remove();
     if (comment.target) comment.target.classList.remove('is-anchored', 'is-hot');
+    if (comment.opener) comment.opener.classList.remove('has');
     paintHighlights();
   }
 
@@ -876,6 +880,21 @@
   let pointerDown = false;
   let selectionFrame = 0;
 
+  // Page elements that show text which is not in the file: the language label of a code block,
+  // the lane chips, ranks, and counts, and the result labels that replace the first words of a cell.
+  const CHROME = '.code-head, .lane-summary, .lane-rank, .lane-count, .result, .abtn';
+
+  const BLOCKS = 'p, li, div, header, section, pre, blockquote, h3, h4, h5, h6, tr, td, th';
+
+  // The selected text as the file has it, without the page elements in CHROME. Each block ends
+  // with a line break: the page builds some blocks, such as lanes, with no space between them.
+  function quoteText(range) {
+    const copy = range.cloneContents();
+    copy.querySelectorAll(CHROME).forEach((node) => node.remove());
+    copy.querySelectorAll(BLOCKS).forEach((node) => node.append('\n'));
+    return logic.anchorText(copy.textContent);
+  }
+
   // The selection, when it is inside one section body and outside a code block. Else null.
   function selectionTarget() {
     const selection = root.getSelection && root.getSelection();
@@ -895,7 +914,7 @@
       end = body;
     }
     if (start.closest('.codeblock, pre') || end.closest('.codeblock, pre')) return null;
-    const text = logic.anchorText(range.toString());
+    const text = quoteText(range);
     const box = boxes.find((candidate) => candidate.body === body);
     return text && box ? { box, range, text } : null;
   }
