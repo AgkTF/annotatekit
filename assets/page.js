@@ -642,30 +642,8 @@
     const body = sectionBody(data);
     const sentinel = el('span', 'sentinel');
     main.append(head, body, sentinel);
-
-    const note = el('aside', 'note');
-    note.id = id + '-note';
-    note.hidden = true;
-    const noteHead = el('div', 'note-head');
-    noteHead.append(icon('comment'), el('span', '', 'Your comment'), el('span', 'note-where', '· ' + name),
-      el('span', 'note-edit', 'Edit'));
-    const area = el('textarea', 'field note-field');
-    area.id = id + '-comment';
-    area.rows = 3;
-    area.placeholder = 'What should change in this section?';
-    area.setAttribute('aria-label', 'Comment on ' + name);
-    const text = el('p', 'note-text');
-    const actions = el('div', 'note-actions');
-    const hint = el('span', 'note-hint', 'Ctrl+Enter to save');
-    const remove = el('button', 'btn btn-sm btn-ghost', 'Remove');
-    remove.type = 'button';
-    const done = el('button', 'btn btn-sm btn-primary', 'Done');
-    done.type = 'button';
-    actions.append(hint, remove, done);
-    const noteBody = el('div', 'note-body');
-    noteBody.append(area, text, actions);
-    note.append(noteHead, noteBody);
-    section.append(main, note);
+    const notes = el('div', 'notes');
+    section.append(main, notes);
 
     const link = el('a', 'ol-link');
     link.href = '#' + id;
@@ -673,54 +651,299 @@
     mark.append(icon('check'));
     const count = el('span', 'ol-count');
     count.hidden = true;
-    count.append(icon('comment'), document.createTextNode('1'));
+    const countText = document.createTextNode('0');
+    count.append(icon('comment'), countText);
     link.append(mark, el('span', 'ol-name', name), count);
     const item = el('li');
     item.append(link);
 
-    const box = { heading: data.heading, name, area, section, button, label, note, text, link, count, sentinel, read: false };
-    button.addEventListener('click', () => openNote(box));
-    done.addEventListener('click', () => closeNote(box));
-    remove.addEventListener('click', () => { area.value = ''; closeNote(box); });
-    note.addEventListener('click', (event) => {
-      if (!note.classList.contains('editing') && !sent && event.target.tagName !== 'BUTTON') openNote(box);
+    const box = { id, heading: data.heading, name, section, body, notes, button, label, link, count, countText, sentinel, comments: [], read: false };
+    button.addEventListener('click', () => {
+      const existing = box.comments.find((comment) => !comment.anchor);
+      openNote(existing || addComment(box, null, { opener: button }));
+    });
+    boxes.push(box);
+    decorateAnchors(box);
+    decorate(body);
+    return { section, item };
+  }
+
+  /* ----- Comments: one list for each section. A comment has an optional anchor. ----- */
+
+  let commentSeq = 0;
+  const KIND_LABELS = { quote: 'Quote', item: 'Item', row: 'Row' };
+
+  function elementOf(node) {
+    return node && (node.nodeType === 1 ? node : node.parentElement);
+  }
+
+  // The text of a list item without its nested lists, code, and tables.
+  function itemText(item) {
+    const copy = item.cloneNode(true);
+    copy.querySelectorAll('ul, ol, pre, table, .abtn').forEach((node) => node.remove());
+    return logic.anchorText(copy.textContent);
+  }
+
+  function anchorButton(label) {
+    const button = el('button', 'abtn');
+    button.type = 'button';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.append(icon('comment'));
+    return button;
+  }
+
+  // Each list item and table row with a source line gets a comment button. This runs before
+  // decorate(), so the text of a row is the text of the file, not the decorated result labels.
+  function decorateAnchors(box) {
+    const targets = [];
+    box.body.querySelectorAll('li[data-line]').forEach((item) => {
+      targets.push({ kind: 'item', node: item, place: item, text: itemText(item), line: Number(item.dataset.line) });
+    });
+    box.body.querySelectorAll('.table-wrap[data-line]').forEach((wrap) => {
+      const start = Number(wrap.dataset.line);
+      wrap.querySelectorAll('tbody > tr').forEach((row, k) => {
+        const cells = Array.from(row.children);
+        if (!cells.length) return;
+        row.dataset.line = String(start + 2 + k);
+        const text = logic.anchorText(cells.map((cell) => cell.textContent.trim()).join(' | '));
+        const place = cells[cells.length - 1];
+        place.classList.add('anchor-cell');
+        targets.push({ kind: 'row', node: row, place, text, line: start + 2 + k });
+      });
+    });
+    for (const target of targets) {
+      if (!target.text) continue;
+      const button = anchorButton('Comment on ' + (target.kind === 'item' ? 'the item' : 'the row')
+        + ' at line ' + target.line + ': ' + target.text.slice(0, 60));
+      target.place.append(button);
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const existing = box.comments.find((comment) => comment.target === target.node);
+        const range = document.createRange();
+        range.selectNodeContents(target.node);
+        openNote(existing || addComment(box, { kind: target.kind, text: target.text, line: target.line },
+          { target: target.node, range, opener: button }));
+      });
+    }
+  }
+
+  // Document order: the section comment first, then the anchored comments in page order.
+  function compareComments(a, b) {
+    if (!a.anchor || !b.anchor) return (a.anchor ? 1 : 0) - (b.anchor ? 1 : 0);
+    return a.range.compareBoundaryPoints(Range.START_TO_START, b.range)
+      || b.range.compareBoundaryPoints(Range.END_TO_END, a.range);
+  }
+
+  function noteCard(comment) {
+    const box = comment.box;
+    const card = el('aside', 'note');
+    card.id = comment.anchor ? box.id + '-c' + comment.seq : box.id + '-note';
+    card.tabIndex = 0;
+    const head = el('div', 'note-head');
+    head.append(icon('comment'), el('span', '', 'Your comment'), el('span', 'note-where', '· ' + box.name),
+      el('span', 'note-edit', 'Edit'));
+    card.append(head);
+    if (comment.anchor) {
+      const anchor = comment.anchor;
+      const strip = el('div', 'note-quote kind-' + anchor.kind);
+      strip.append(el('span', 'note-anchor', KIND_LABELS[anchor.kind] + (anchor.line ? ' · line ' + anchor.line : '')),
+        el('p', 'note-quote-text', anchor.text));
+      card.append(strip);
+    }
+    const area = el('textarea', 'field note-field');
+    area.id = card.id + '-text';
+    area.rows = 3;
+    area.placeholder = comment.anchor ? 'What should change here?' : 'What should change in this section?';
+    area.setAttribute('aria-label', comment.anchor
+      ? 'Comment on the ' + comment.anchor.kind + ' "' + comment.anchor.text.slice(0, 60) + '"'
+      : 'Comment on ' + box.name);
+    const text = el('p', 'note-text');
+    const actions = el('div', 'note-actions');
+    const remove = el('button', 'btn btn-sm btn-ghost', 'Remove');
+    remove.type = 'button';
+    const done = el('button', 'btn btn-sm btn-primary', 'Done');
+    done.type = 'button';
+    actions.append(el('span', 'note-hint', 'Ctrl+Enter to save'), remove, done);
+    const body = el('div', 'note-body');
+    body.append(area, text, actions);
+    card.append(body);
+    Object.assign(comment, { card, area, text });
+
+    done.addEventListener('click', () => closeNote(comment, true));
+    remove.addEventListener('click', () => { area.value = ''; closeNote(comment, true); });
+    card.addEventListener('click', (event) => {
+      if (!card.classList.contains('editing') && !sent && event.target.tagName !== 'BUTTON') openNote(comment);
+    });
+    card.addEventListener('keydown', (event) => {
+      if (event.target === card && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        openNote(comment);
+      }
     });
     area.addEventListener('input', refresh);
     area.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) {
         event.preventDefault();
-        closeNote(box);
-        button.focus();
+        closeNote(comment, true);
       }
     });
-    boxes.push(box);
-    decorate(body);
-    return { section, item };
+    const hot = (on) => {
+      comment.hot = on;
+      if (comment.target) comment.target.classList.toggle('is-hot', on);
+      paintHighlights();
+    };
+    card.addEventListener('mouseenter', () => hot(true));
+    card.addEventListener('mouseleave', () => hot(false));
+    card.addEventListener('focusin', () => hot(true));
+    card.addEventListener('focusout', (event) => { if (!card.contains(event.relatedTarget)) hot(false); });
+    return card;
   }
 
-  function openNote(box) {
-    if (sent) return;
-    box.note.hidden = false;
-    box.note.classList.add('editing');
-    box.button.setAttribute('aria-expanded', 'true');
-    box.area.focus({ preventScroll: true });
-    box.note.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-  }
-
-  function closeNote(box) {
-    const value = box.area.value.trim();
-    box.note.classList.remove('editing');
-    box.button.setAttribute('aria-expanded', 'false');
-    box.text.textContent = value;
-    box.note.hidden = !value;
+  // Add an empty comment to a section, with its card at its place in document order.
+  function addComment(box, anchor, where) {
+    const comment = { box, anchor, seq: (commentSeq += 1), target: null, range: null, opener: null, hot: false, ...where };
+    noteCard(comment);
+    let index = box.comments.findIndex((other) => compareComments(comment, other) < 0);
+    if (index < 0) index = box.comments.length;
+    box.notes.insertBefore(comment.card, index < box.comments.length ? box.comments[index].card : null);
+    box.comments.splice(index, 0, comment);
+    if (comment.target) comment.target.classList.add('is-anchored');
+    paintHighlights();
     refresh();
+    return comment;
+  }
+
+  function removeComment(comment) {
+    const box = comment.box;
+    box.comments.splice(box.comments.indexOf(comment), 1);
+    comment.card.remove();
+    if (comment.target) comment.target.classList.remove('is-anchored', 'is-hot');
+    paintHighlights();
+  }
+
+  function openNote(comment) {
+    if (sent) return;
+    comment.card.classList.add('editing');
+    if (!comment.anchor) comment.box.button.setAttribute('aria-expanded', 'true');
+    comment.area.focus({ preventScroll: true });
+    comment.card.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }
+
+  // Close the editor. A comment with no text is removed. `returnFocus` moves the focus back to
+  // the button that opened the comment, or to the card.
+  function closeNote(comment, returnFocus) {
+    const value = comment.area.value.trim();
+    comment.card.classList.remove('editing');
+    if (!comment.anchor) comment.box.button.setAttribute('aria-expanded', 'false');
+    comment.text.textContent = value;
+    if (!value) removeComment(comment);
+    refresh();
+    if (!returnFocus) return;
+    const opener = comment.opener && comment.opener.isConnected ? comment.opener : null;
+    if (value) comment.card.focus({ preventScroll: true });
+    else (opener || comment.box.button).focus({ preventScroll: true });
+  }
+
+  // Passage highlights use the CSS Custom Highlight API. It marks text across element borders
+  // and does not change the DOM. A browser without it shows no highlight.
+  function paintHighlights() {
+    if (!(root.CSS && CSS.highlights && typeof Highlight === 'function')) return;
+    const quotes = boxes.flatMap((box) => box.comments).filter((comment) => comment.anchor && comment.anchor.kind === 'quote');
+    CSS.highlights.set('review-quote', new Highlight(...quotes.map((comment) => comment.range)));
+    CSS.highlights.set('review-quote-hot', new Highlight(...quotes.filter((comment) => comment.hot).map((comment) => comment.range)));
+  }
+
+  /* ----- Comment on a selected passage ----- */
+
+  let selectButton = null;
+  let pointerDown = false;
+  let selectionFrame = 0;
+
+  // The selection, when it is inside one section body and outside a code block. Else null.
+  function selectionTarget() {
+    const selection = root.getSelection && root.getSelection();
+    if (sent || !selection || !selection.rangeCount || selection.isCollapsed) return null;
+    const range = selection.getRangeAt(0).cloneRange();
+    const start = elementOf(range.startContainer);
+    const body = start && start.closest('.section-body');
+    if (!body) return null;
+    let end = elementOf(range.endContainer);
+    if (!body.contains(end)) {
+      // A triple click ends the range at the start of the next block. Stop it at the end of the body.
+      const after = document.createRange();
+      after.setStart(body, body.childNodes.length);
+      after.setEnd(range.endContainer, range.endOffset);
+      if (after.toString().trim()) return null;
+      range.setEnd(body, body.childNodes.length);
+      end = body;
+    }
+    if (start.closest('.codeblock, pre') || end.closest('.codeblock, pre')) return null;
+    const text = logic.anchorText(range.toString());
+    const box = boxes.find((candidate) => candidate.body === body);
+    return text && box ? { box, range, text } : null;
+  }
+
+  function hideSelectButton() {
+    if (selectButton) selectButton.hidden = true;
+  }
+
+  function placeSelectButton() {
+    selectionFrame = 0;
+    const target = selectionTarget();
+    if (!target) return hideSelectButton();
+    const rects = target.range.getClientRects();
+    const last = rects.length ? rects[rects.length - 1] : target.range.getBoundingClientRect();
+    selectButton.hidden = false;
+    const width = selectButton.offsetWidth;
+    const left = Math.max(8, Math.min(last.right - width / 2, document.documentElement.clientWidth - width - 8));
+    selectButton.style.left = Math.round(left + root.scrollX) + 'px';
+    selectButton.style.top = Math.round(last.bottom + root.scrollY + 6) + 'px';
+  }
+
+  function scheduleSelectButton() {
+    if (!selectionFrame) selectionFrame = root.requestAnimationFrame(placeSelectButton);
+  }
+
+  function setupSelection() {
+    selectButton = el('button', 'sel-btn');
+    selectButton.type = 'button';
+    selectButton.hidden = true;
+    selectButton.append(icon('comment'), el('span', '', 'Comment'));
+    selectButton.setAttribute('aria-label', 'Comment on the selected text');
+    document.body.append(selectButton);
+    selectButton.addEventListener('mousedown', (event) => event.preventDefault()); // keep the selection
+    selectButton.addEventListener('click', () => {
+      const target = selectionTarget();
+      hideSelectButton();
+      if (!target) return;
+      root.getSelection().removeAllRanges();
+      openNote(addComment(target.box, { kind: 'quote', text: target.text }, { range: target.range }));
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (selectButton.contains(event.target)) return;
+      pointerDown = true;
+      hideSelectButton();
+    });
+    document.addEventListener('pointerup', () => {
+      pointerDown = false;
+      scheduleSelectButton();
+    });
+    document.addEventListener('selectionchange', () => {
+      if (!pointerDown) scheduleSelectButton();
+    });
+    root.addEventListener('resize', scheduleSelectButton);
   }
 
   /* ----- Counts, progress, and the action bar ----- */
 
+  function filled(comment) {
+    return comment.area.value.trim().length > 0;
+  }
+
   function commentCount() {
-    const filled = boxes.filter((box) => box.area.value.trim()).length;
-    return filled + ($('general').value.trim() ? 1 : 0);
+    const count = boxes.reduce((sum, box) => sum + box.comments.filter(filled).length, 0);
+    return count + ($('general').value.trim() ? 1 : 0);
   }
 
   function refresh() {
@@ -730,11 +953,16 @@
     $('changes').disabled = sent || total === 0;
     $('approve').disabled = sent;
     boxes.forEach((box) => {
-      const filled = box.area.value.trim().length > 0;
-      box.section.classList.toggle('has-comment', filled);
-      box.button.classList.toggle('has', filled);
-      box.label.textContent = filled ? 'Edit comment' : 'Comment';
-      box.count.hidden = !filled;
+      const count = box.comments.filter(filled).length;
+      const sectionComment = box.comments.some((comment) => !comment.anchor && filled(comment));
+      box.section.classList.toggle('has-comment', count > 0);
+      box.button.classList.toggle('has', sectionComment);
+      box.label.textContent = sectionComment ? 'Edit comment' : 'Comment';
+      box.countText.textContent = String(count);
+      box.count.hidden = !count;
+      box.comments.forEach((comment) => {
+        if (comment.opener && comment.opener.classList.contains('abtn')) comment.opener.classList.toggle('has', filled(comment));
+      });
     });
     const read = boxes.filter((box) => box.read).length;
     if (boxes.length) {
@@ -824,9 +1052,13 @@
 
   function lockPage() {
     sent = true;
+    hideSelectButton();
+    document.body.classList.add('is-sent');
     boxes.forEach((box) => {
-      box.area.readOnly = true;
-      if (box.note.classList.contains('editing')) closeNote(box);
+      box.comments.slice().forEach((comment) => {
+        comment.area.readOnly = true;
+        if (comment.card.classList.contains('editing')) closeNote(comment, false);
+      });
       box.button.disabled = true;
     });
     $('general').readOnly = true;
@@ -865,9 +1097,12 @@
     $('changes').disabled = true;
     const body = {
       decision,
-      sections: boxes
-        .filter((box) => box.area.value.trim())
-        .map((box) => ({ heading: box.heading, comment: box.area.value })),
+      // Document order: in each section, the section comment first, then the anchored comments.
+      sections: boxes.flatMap((box) => box.comments.filter(filled).map((comment) => {
+        const entry = { heading: box.heading, comment: comment.area.value };
+        if (comment.anchor) entry.anchor = comment.anchor;
+        return entry;
+      })),
       general: $('general').value,
       version: shownVersion,
     };
@@ -896,11 +1131,13 @@
 
   async function boot() {
     setupChrome();
+    setupSelection();
     const response = await fetch('doc');
     if (!response.ok) throw new Error('The server cannot read the file (' + response.status + ').');
     const doc = await response.json();
     shownVersion = doc.version;
     const parts = logic.splitDocument(marked, doc.markdown);
+    logic.sourceLines(marked, doc.markdown, parts.tokens);
     links = parts.links;
     const intro = logic.readIntro(parts.intro);
     const kind = logic.docKind(intro.h1);

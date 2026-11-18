@@ -556,19 +556,31 @@ code, pre, kbd { font-family: var(--font-mono); }
 .section-body { max-width: var(--measure); }
 .sentinel { display: block; height: 1px; }
 
-/* Margin notes (comments) */
-.note {
+/* Margin notes (comments): a stack of cards for each section */
+.notes {
   grid-column: 2;
   position: sticky;
   top: calc(var(--appbar-h) + var(--sp-6));
-  margin-top: var(--sp-10);
+  display: grid;
+  gap: var(--sp-3);
+  align-content: start;
+  max-height: calc(100vh - var(--appbar-h) - 9rem);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  /* Room for the shadows and the pointer of the first card inside the scroll box */
+  margin: calc(var(--sp-10) - var(--sp-2)) calc(-1 * var(--sp-3)) 0;
+  padding: var(--sp-2) var(--sp-3) var(--sp-4);
+}
+.notes:empty { display: none; }
+#sections > .section:first-child .notes { margin-top: 0; }
+.note {
+  position: relative;
   border-radius: var(--r-lg);
   background: var(--surface);
   border: 1px solid var(--accent-border);
   box-shadow: var(--shadow-lg);
   animation: note-in 0.18s ease-out;
 }
-#sections > .section:first-child .note { margin-top: var(--sp-2); }
 .note::before {
   content: "";
   position: absolute;
@@ -581,6 +593,7 @@ code, pre, kbd { font-family: var(--font-mono); }
   border-bottom: 1px solid var(--accent-border);
   transform: rotate(45deg);
 }
+.note + .note::before { display: none; }
 @keyframes note-in { from { opacity: 0; transform: translateX(-6px); } }
 .note-head {
   display: flex;
@@ -611,6 +624,104 @@ code, pre, kbd { font-family: var(--font-mono); }
 .note:not(.editing) { cursor: pointer; box-shadow: var(--shadow-md); }
 .note:not(.editing):hover { border-color: var(--accent); box-shadow: var(--shadow-lg); }
 .note:not(.editing):hover .note-edit, .note:not(.editing):focus-within .note-edit { opacity: 1; }
+.note:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring), var(--shadow-md); }
+.is-sent .note { cursor: default; }
+.is-sent .note .note-edit { display: none; }
+
+/* The anchor of a comment: a tinted strip with a kind badge and the quoted text */
+.note-quote {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-soft);
+}
+.note-anchor {
+  font: 600 var(--text-2xs) / 1.4 var(--font-sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--r-pill);
+  padding: 0.05rem 0.45rem;
+}
+.note-quote-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.kind-quote .note-quote-text { font-style: italic; }
+.kind-quote .note-quote-text::before { content: "\201C"; }
+.kind-quote .note-quote-text::after { content: "\201D"; }
+
+/* Highlights of anchored text. Passages use the CSS Custom Highlight API. */
+::highlight(review-quote) { background-color: color-mix(in oklab, var(--accent) 22%, transparent); }
+::highlight(review-quote-hot) { background-color: color-mix(in oklab, var(--accent) 42%, transparent); }
+.prose li.is-anchored { background: var(--accent-soft); border-radius: var(--r-sm); box-shadow: 0 0 0 var(--sp-1) var(--accent-soft); }
+.prose li.is-anchored.is-hot { box-shadow: 0 0 0 var(--sp-1) var(--accent-soft), 0 0 0 calc(var(--sp-1) + 1px) var(--accent-border); }
+.prose tbody tr.is-anchored > td, .prose tbody tr.is-anchored:hover > td { background: var(--accent-soft); }
+.prose tbody tr.is-anchored.is-hot > td { background: color-mix(in oklab, var(--accent) 22%, var(--surface)); }
+
+/* Comment buttons of list items and table rows: they show on hover and on focus */
+.prose li[data-line] { position: relative; }
+.prose td.anchor-cell { position: relative; padding-right: calc(var(--sp-4) + 1.75rem); }
+.abtn {
+  position: absolute;
+  top: 0.1em;
+  right: calc(-1 * var(--sp-8));
+  width: 1.625rem;
+  height: 1.625rem;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.8rem;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s, background 0.15s, border-color 0.15s;
+}
+.anchor-cell > .abtn { top: var(--sp-2); right: var(--sp-2); }
+/* A lane clips its content: the button goes inside the item */
+.lane-body li[data-line] { padding-right: 2rem; }
+.lane-body .abtn { right: 0; }
+.prose li[data-line]:hover:not(:has(li:hover)) > .abtn, .prose tr:hover .abtn, .abtn:focus-visible, .abtn.has { opacity: 1; }
+.abtn:hover { color: var(--accent-text); border-color: var(--accent-border); background: var(--accent-soft); }
+.abtn.has { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.is-sent .abtn:not(.has) { display: none; }
+.is-sent .abtn { pointer-events: none; }
+@media (hover: none) { .abtn { opacity: 0.6; } }
+
+/* The Comment button of a text selection */
+.sel-btn {
+  position: absolute;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 2rem;
+  padding: 0 0.75rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 600 var(--text-sm) / 1 var(--font-sans);
+  box-shadow: var(--shadow-lg);
+  cursor: pointer;
+}
+.sel-btn:hover { background: var(--accent-strong); }
+.sel-btn[hidden] { display: none; }
 
 .field {
   display: block;
@@ -791,7 +902,7 @@ code, pre, kbd { font-family: var(--font-mono); }
 /* Wide screens: a table or code block may use the margin column when its section has no open comment. */
 @media (min-width: 80.01rem) {
   .section-body > .table-wrap, .section-body > .codeblock { max-width: calc(100% + var(--sp-10) + var(--margin-w)); position: relative; z-index: 1; }
-  .section:has(> .note:not([hidden])) .section-body > :is(.table-wrap, .codeblock) { max-width: 100%; }
+  .section:has(> .notes > .note) .section-body > :is(.table-wrap, .codeblock) { max-width: 100%; }
 }
 .prose table { width: 100%; border-collapse: collapse; font-size: var(--text-md); line-height: 1.55; }
 .prose th {
@@ -858,6 +969,7 @@ code, pre, kbd { font-family: var(--font-mono); }
   border-radius: var(--r-lg);
   background: var(--surface);
   overflow: hidden;
+  overflow: clip; /* no scroll box: a focused comment button does not scroll the lane */
   scroll-margin-top: calc(var(--appbar-h) + var(--sp-6));
 }
 .lane-head {
@@ -977,7 +1089,8 @@ code, pre, kbd { font-family: var(--font-mono); }
 @media (max-width: 80rem) {
   .doc { grid-template-columns: minmax(0, 1fr); }
   .section, .reply, .doc > #sections { grid-template-columns: minmax(0, 1fr); }
-  .note { grid-column: 1; position: relative; top: 0; margin: 0 0 var(--sp-6); max-width: var(--measure); }
+  .notes { grid-column: 1; position: relative; top: 0; margin: 0 0 var(--sp-6); padding: 0; max-width: var(--measure); max-height: none; overflow: visible; }
+  #sections > .section:first-child .notes { margin-top: 0; }
   .note::before { display: none; }
   .reply-main, .receipt { max-width: var(--measure); }
   .section-main { max-width: none; }
@@ -1025,6 +1138,9 @@ code, pre, kbd { font-family: var(--font-mono); }
   .prose table { font-size: var(--text-sm); }
   .btn { padding: 0 var(--sp-3); }
 }
+@media (max-width: 48rem) {
+  .abtn { right: 0; }
+}
 @media (max-width: 26rem) {
   .actionbar-stats { flex: 0 1 auto; }
   .actionbar-buttons { flex: 1; }
@@ -1056,6 +1172,6 @@ code, pre, kbd { font-family: var(--font-mono); }
   *, *::before { animation: none !important; transition: none !important; }
 }
 @media print {
-  .appbar, .outline, .note, .cbtn, .reply, .actionbar { display: none !important; }
+  .appbar, .outline, .notes, .cbtn, .abtn, .sel-btn, .reply, .actionbar { display: none !important; }
   .layout, .doc { display: block; }
 }
