@@ -77,6 +77,65 @@ expectEqual('warning', ['None. The worktree is clean.', 'none.', 'No warnings.',
 const lanes = logic.splitLanes(marked.lexer('### Read every line\n- None.\n\n### Tests\n- a\n- b\n'));
 expectEqual('lanes', lanes.lanes.map((l) => [l.heading, l.count, l.tone]), [['Read every line', 0, 'danger'], ['Tests', 2, 'success']]);
 
+// Anchor text: one line, at most 200 characters and "…".
+expectEqual('anchor text', logic.anchorText('  a\n\tb   c '), 'a b c');
+expectEqual('anchor clip', logic.anchorText('x'.repeat(250)), 'x'.repeat(200) + '…');
+expectEqual('anchor 200', logic.anchorText('x'.repeat(200)), 'x'.repeat(200));
+expectEqual('anchor code points', Array.from(logic.anchorText('😀'.repeat(201))).length, 201);
+
+// Source lines of list items and table rows.
+const linesOf = (source) => {
+  const parts = logic.splitDocument(marked, source);
+  return logic.sourceLines(marked, source, parts.tokens).map((e) => e.kind + ' ' + e.line);
+};
+const sample = [
+  '# T', '', '## A', '', '- one', '- two', '  - two.a', '  - two.b', '    more text', '- three', '', // 1-11
+  '1. first', '', '2. second', '', '| a | b |', '| --- | --- |', '| 1 | 2 |', '| 3 \\| x | 4 |', '', // 12-20
+  '> - quoted', '> - again', '', '- item with a table:', '', '  | h | i |', '  | - | - |', '  | r | s |', '', // 21-29
+  '```', '- not an item', '| not | a row |', '```', '- last', '', // 30-35
+].join('\n');
+expectEqual('source lines', linesOf(sample), [
+  'item 5', 'item 6', 'item 7', 'item 8', 'item 10', 'item 12', 'item 14', 'row 18', 'row 19',
+  'item 21', 'item 22', 'item 24', 'row 28', 'item 34',
+]);
+expectEqual('source lines CRLF', linesOf('## A\r\n\r\n- a\r\n- b\r\n\r\n| x |\r\n| - |\r\n| y |\r\n'), ['item 3', 'item 4', 'row 8']);
+const itemSource = '## A\n\n- a\n  - b\n';
+const itemParts = logic.splitDocument(marked, itemSource);
+logic.sourceLines(marked, itemSource, itemParts.tokens);
+const itemHtml = logic.renderTokens(marked, itemParts.sections[0].tokens);
+if (!/<li data-line="3">a/.test(itemHtml) || !/<li data-line="4">b/.test(itemHtml)) fail('list items have no data-line: ' + itemHtml);
+const tableHtml = logic.renderTokens(marked, logic.splitDocument(marked, '| x |\n| - |\n| y |\n').intro);
+if (!/<div class="table-wrap">/.test(tableHtml)) fail('table without source lines changed: ' + tableHtml);
+
+// Each entry of sourceLines points at the source line of its item or row.
+function checkSourceLines(path, source, tokens) {
+  const lines = source.replace(/\r\n|\r/g, '\n').split('\n');
+  const entries = logic.sourceLines(marked, source, tokens);
+  let items = 0;
+  let rows = 0;
+  const walk = (list) => {
+    for (const token of list) {
+      if (token.type === 'list') token.items.forEach((item) => { items += 1; walk(item.tokens); });
+      else if (token.type === 'table') rows += token.rows.length;
+      else if (token.type === 'blockquote') walk(token.tokens);
+    }
+  };
+  walk(tokens);
+  const got = { item: 0, row: 0 };
+  let bad = 0;
+  for (const entry of entries) {
+    got[entry.kind] += 1;
+    const line = lines[entry.line - 1] || '';
+    const ok = entry.kind === 'item'
+      ? /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(line) && line.includes(entry.token.text.split('\n')[0].trim().slice(0, 30))
+      : /\|/.test(line) && entry.token.every((cell) => line.replace(/\\\|/g, '|').includes(cell.text.trim().slice(0, 30)));
+    if (!ok) { bad += 1; if (bad <= 3) fail(path + ': ' + entry.kind + ' at line ' + entry.line + ' does not match: ' + JSON.stringify(line)); }
+  }
+  if (got.item !== items || got.row !== rows) fail(path + ': ' + got.item + '/' + items + ' items and ' + got.row + '/' + rows + ' rows have a line');
+  return got.item + ' items, ' + got.row + ' rows' + (bad ? ', ' + bad + ' wrong' : '');
+}
+checkSourceLines('sample', sample, logic.splitDocument(marked, sample).tokens);
+
 const demo = logic.renderTokens(marked, logic.splitDocument(marked, '## S\n\n<script>alert(1)</script>\n\nx <img src=x onerror=alert(1)>\n').sections[0].tokens);
 if (!demo.includes('&lt;script&gt;alert(1)&lt;/script&gt;') || !demo.includes('&lt;img src=x onerror=alert(1)&gt;')) fail('raw HTML is not shown as text: ' + demo);
 
@@ -133,6 +192,9 @@ for (const path of files) {
     const facts = logic.documentFacts(parts.sections).map((f) => f.value + ' ' + f.label).join(', ');
     print((ok ? 'ok   ' : 'BAD  ') + path.split('/').slice(-3).join('/') + '  kind=' + kind.kind + ' meta=' + intro.meta.length + ' tier=' + tier + ' lanes=' + laneText + warnText + (facts ? '  [' + facts + ']' : ''));
     print((ok ? 'ok   ' : 'BAD  ') + path.split('/').slice(-3).join('/') + '  sections=' + got.length + ' tables=' + rendered + ' code=' + pres);
+    const before = failures;
+    const anchors = checkSourceLines(path, source, parts.tokens);
+    print((failures === before ? 'ok   ' : 'BAD  ') + path.split('/').slice(-3).join('/') + '  source lines: ' + anchors);
   } catch (error) {
     fail(path + ': ' + error + '\n' + error.stack);
   }

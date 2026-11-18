@@ -32,8 +32,14 @@
         image(token) {
           return '<span class="img-alt">[image: ' + esc(token.text || token.href) + ']</span>';
         },
+        // sourceLines() gives a table its line. The page then finds the line of each body row.
         table(token) {
-          return '<div class="table-wrap">' + marked.Renderer.prototype.table.call(this, token) + '</div>';
+          const line = token.line ? ' data-line="' + token.line + '"' : '';
+          return '<div class="table-wrap"' + line + '>' + marked.Renderer.prototype.table.call(this, token) + '</div>';
+        },
+        listitem(item) {
+          const html = marked.Renderer.prototype.listitem.call(this, item);
+          return item.line ? html.replace(/^<li>/, '<li data-line="' + item.line + '">') : html;
         },
       },
     });
@@ -54,7 +60,69 @@
         (current ? current.tokens : intro).push(token);
       }
     }
-    return { intro, sections, links: all.links || {} };
+    return { intro, sections, tokens: all, links: all.links || {} };
+  }
+
+  // The 1-based source line of each list item and table row, in document order. It finds the
+  // `raw` text of each token in the source, from the position of its parent. A nested token has
+  // less indentation in its `raw` text than in the source, so the search falls back to the first
+  // line of `raw`. Each list item token gets `line`, and each table token gets the line of its
+  // header row: body row k is on line + 2 + k, because a GFM table row is one line. Returns
+  // [{ kind: 'item' | 'row', line, token }], where token is the list item or the row of cells.
+  function sourceLines(marked, markdown, tokens) {
+    const source = String(markdown).replace(/\r\n|\r/g, '\n');
+    const starts = [0];
+    for (let at = source.indexOf('\n'); at >= 0; at = source.indexOf('\n', at + 1)) starts.push(at + 1);
+    const lineOf = (offset) => {
+      let low = 0;
+      let high = starts.length - 1;
+      while (low < high) {
+        const middle = (low + high + 1) >> 1;
+        if (starts[middle] <= offset) low = middle; else high = middle - 1;
+      }
+      return low + 1;
+    };
+    const find = (raw, from) => {
+      if (!raw) return null;
+      const at = source.indexOf(raw, from);
+      if (at >= 0) return { at, end: at + raw.length };
+      const first = raw.split('\n')[0].trim();
+      const near = first ? source.indexOf(first, from) : -1;
+      return near >= 0 ? { at: near, end: near + first.length } : null;
+    };
+    const entries = [];
+    const walk = (list, from) => {
+      let cursor = from;
+      for (const token of list) {
+        const found = find(token.raw, cursor);
+        if (!found) continue;
+        if (token.type === 'list') {
+          let next = found.at;
+          for (const item of token.items) {
+            const place = find(item.raw, next);
+            if (!place) continue;
+            item.line = lineOf(place.at);
+            entries.push({ kind: 'item', line: item.line, token: item });
+            walk(item.tokens || [], place.at);
+            next = place.end;
+          }
+        } else if (token.type === 'table') {
+          token.line = lineOf(found.at);
+          token.rows.forEach((row, k) => entries.push({ kind: 'row', line: token.line + 2 + k, token: row }));
+        } else if (token.type === 'blockquote') {
+          walk(token.tokens || [], found.at);
+        }
+        cursor = found.end;
+      }
+    };
+    walk(tokens || marked.lexer(source), 0);
+    return entries;
+  }
+
+  // The text of an anchor in the reply: one line, at most 200 characters and "…".
+  function anchorText(text) {
+    const chars = Array.from(String(text).replace(/\s+/g, ' ').trim());
+    return chars.length > 200 ? chars.slice(0, 200).join('') + '\u2026' : chars.join('');
   }
 
   function renderTokens(marked, tokens, links) {
@@ -303,7 +371,7 @@
   root.ReviewLogic = {
     esc, safeHref, configure, splitDocument, renderTokens, firstH1, docKind, readIntro,
     statusTone, resultTone, resultColumn, chipTone, riskTier, sectionRole, splitLanes,
-    countItems, documentFacts, readingMinutes, isRealWarning,
+    countItems, documentFacts, readingMinutes, isRealWarning, sourceLines, anchorText,
   };
 
   /* ---------- Part 2: the page. Runs only in a browser. ---------- */
