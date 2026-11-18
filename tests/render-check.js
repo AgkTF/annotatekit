@@ -103,6 +103,9 @@ expectEqual('source lines probe 1', linesOf('- Step one\n  Use the `- x` flag.\n
 expectEqual('source lines probe 2', linesOf('- p\n  text line one\n  run a - q here\n  - q\n    - r\n'), ['item 1', 'item 4', 'item 5']);
 expectEqual('source lines task and wide items', linesOf('- [ ] task\n- [x] done\n  more\n\n1.  wide\n    next\n\n    para\n'), ['item 1', 'item 2', 'item 5']);
 expectEqual('source lines text later in the file', linesOf('- a\n  b\n  - c\n\na\nb\n\n- c\n'), ['item 1', 'item 3', 'item 8']);
+// An empty nested item: the search for its marker must not find the marker of the outer item.
+expectEqual('source lines empty nested item', linesOf('* *\n| h | i |\n|---|---|\n| a | r |\n| s | t |\n'), ['item 1', 'item 1', 'row 4', 'row 5']);
+expectEqual('source lines empty nested item, later items', linesOf('- -\n- b\n  - c\n'), ['item 1', 'item 1', 'item 2', 'item 3']);
 expectEqual('source lines CRLF', linesOf('## A\r\n\r\n- a\r\n- b\r\n\r\n| x |\r\n| - |\r\n| y |\r\n'), ['item 3', 'item 4', 'row 8']);
 const itemSource = '## A\n\n- a\n  - b\n';
 const itemParts = logic.splitDocument(marked, itemSource);

@@ -75,6 +75,7 @@
   // the row of cells.
   const GAP = /^[\s>]*$/;
   const MARKER_GAP = /^[\s>]*(?:[-*+]|\d{1,9}[.)])\s*$/;
+  const MARKER = /^(?:[-*+]|\d{1,9}[.)])/;
 
   function sourceLines(marked, markdown, tokens) {
     const source = String(markdown).replace(/\r\n|\r/g, '\n');
@@ -119,7 +120,10 @@
             if (!place) break;
             item.line = lineOf(place.at);
             entries.push({ kind: 'item', line: item.line, token: item });
-            walk(item.tokens || [], place.at, MARKER_GAP);
+            // The children start after the marker of this item, so that the search for an
+            // empty nested item does not find this marker.
+            const marker = String(item.raw).trimStart().match(MARKER);
+            walk(item.tokens || [], place.at + (marker ? marker[0].length : 0), MARKER_GAP);
             next = place.end;
           }
         } else if (token.type === 'table') {
