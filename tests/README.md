@@ -89,19 +89,25 @@ block, and a second section with a code block between two paragraphs. Set
 
 ## 10. A slow submit and a failed submit
 
-1. Open a page. Make the server answer `submit` after 3 seconds. Write one comment.
-2. Select **Request changes**. Both buttons are disabled.
-3. While the reply is in flight, type in the comment box. Both buttons stay disabled.
-4. Check that the server got one request, and that the bar shows the receipt after the answer.
-5. Open a new page. Make the first `submit` fail. Select **Request changes**. The bar shows the
-   error, and both buttons are enabled again.
-6. Select **Request changes** again. The second request works, and the bar shows the receipt.
+Open a plan. Set `BROWSER=true` and open the printed URL in a browser tool such as Playwright. Write
+one comment. Set a route on the `submit` request that delays the answer by 3 seconds, and count the
+requests. Select **Request changes**, and while the reply is in flight, select it again and type in
+the comment box. Pass when:
+
+1. both buttons are disabled for the whole delay, and the server gets one request;
+2. after the answer, the bar shows the receipt and no error.
+
+Then open a new page, write one comment, and set a route that makes the first `submit` request fail.
+Select **Request changes**. Pass when:
+
+3. the bar shows the error, and both buttons are enabled again;
+4. a second **Request changes** sends a request that works, and the bar shows the receipt.
 
 ## 11. The comment list after APPROVED
 
-1. Open a plan. Write one section comment and one general comment. Select **Approve**.
-2. In the agent's first message after the reply, check that it lists both comments, each with its
-   answer or action, not only the status line.
+The agent opens a plan on the page with `review-page.py open <file> --deliver stdout`. Write one section comment and one
+general comment. Select **Approve**. Pass when the agent's first message after the reply lists both
+comments, each with its answer or action, and not only the status line.
 
 ## Automated checks
 
@@ -140,13 +146,13 @@ group in **Review focus**. It prints the counts for the header card of each file
 gets a line, and that line in the file holds the item or the row. Built-in samples cover nested
 lists, a list in a quote, a table in a list item, a code fence, CRLF line ends, task items, and
 paragraphs that hide a list marker in a continuation line. It also tests the helpers for status,
-result, chip, tier, and warning text, and that metadata values show raw HTML as text.
+result, chip, tier, revision count, and warning text, and that metadata values show raw HTML as text.
 
 ```text
 node review-page/tests/render-check.js review-page/assets <plan-or-packet.md>...
 ```
 
-Limit: this check does not test CSS, layout, or the DOM code of `page.js`. Use scenarios 1 and 9 for
+Limit: this check does not test CSS, layout, or the DOM code of `page.js`. Use scenarios 1, 9, and 10 for
 them.
 For screenshots with a browser tool such as Playwright, set `BROWSER=true` and open the printed URL
 in the tool.
