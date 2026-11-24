@@ -87,6 +87,22 @@ block, and a second section with a code block between two paragraphs. Set
 7. the cards are read-only after the submit, the browser console shows no error, and the page sends
    no request outside `127.0.0.1`.
 
+## 10. A slow submit and a failed submit
+
+1. Open a page. Make the server answer `submit` after 3 seconds. Write one comment.
+2. Select **Request changes**. Both buttons are disabled.
+3. While the reply is in flight, type in the comment box. Both buttons stay disabled.
+4. Check that the server got one request, and that the bar shows the receipt after the answer.
+5. Open a new page. Make the first `submit` fail. Select **Request changes**. The bar shows the
+   error, and both buttons are enabled again.
+6. Select **Request changes** again. The second request works, and the bar shows the receipt.
+
+## 11. The comment list after APPROVED
+
+1. Open a plan. Write one section comment and one general comment. Select **Approve**.
+2. In the agent's first message after the reply, check that it lists both comments, each with its
+   answer or action, not only the status line.
+
 ## Automated checks
 
 ```text
