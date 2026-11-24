@@ -371,7 +371,9 @@
         const proposed = listItems(section.tokens).filter((item) => /^`proposed`/.test(item.text.trim())).length;
         if (proposed) facts.push({ value: String(proposed), label: 'proposed contract updates', tone: 'accent' });
       } else if (role === 'revisions') {
-        const count = section.tokens.filter((t) => t.type === 'heading' && t.depth === 3).length;
+        const headings = section.tokens.filter((t) => t.type === 'heading' && t.depth === 3).length;
+        const numbered = listItems(section.tokens).filter((item) => /^R\d+\b/.test(item.text.trim())).length;
+        const count = headings + numbered;
         if (count) facts.push({ value: String(count), label: count === 1 ? 'revision' : 'revisions', tone: 'info' });
       }
     }
@@ -405,6 +407,7 @@
   let shownVersion = null; // the version that this page showed; the submit sends it
   let laneSeq = 0;
   let sent = false;
+  let sending = false; // a submit is in flight
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -989,8 +992,8 @@
     const total = commentCount();
     $('count-text').textContent = total + (total === 1 ? ' comment' : ' comments');
     $('count').classList.toggle('has', total > 0);
-    $('changes').disabled = sent || total === 0;
-    $('approve').disabled = sent;
+    $('changes').disabled = sent || sending || total === 0;
+    $('approve').disabled = sent || sending;
     boxes.forEach((box) => {
       const count = box.comments.filter(filled).length;
       const sectionComment = box.comments.some((comment) => !comment.anchor && filled(comment));
@@ -1131,6 +1134,8 @@
   }
 
   async function submit(decision) {
+    if (sent || sending) return;
+    sending = true;
     $('bar-msg').hidden = true;
     $('approve').disabled = true;
     $('changes').disabled = true;
@@ -1161,6 +1166,7 @@
       lockPage();
       showReceipt(answer);
     } catch (error) {
+      sending = false;
       showError(error.message + ' Your comments stay on this page.');
       refresh();
     }

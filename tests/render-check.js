@@ -77,6 +77,16 @@ expectEqual('warning', ['None. The worktree is clean.', 'none.', 'No warnings.',
 const lanes = logic.splitLanes(marked.lexer('### Read every line\n- None.\n\n### Tests\n- a\n- b\n'));
 expectEqual('lanes', lanes.lanes.map((l) => [l.heading, l.count, l.tone]), [['Read every line', 0, 'danger'], ['Tests', 2, 'success']]);
 
+// The revisions fact counts "###" headings and "R<n>" items. Other list items do not count.
+const revisionCount = (markdown) => {
+  const fact = logic.documentFacts(logic.splitDocument(marked, markdown).sections).find((f) => /^revisions?$/.test(f.label));
+  return fact ? fact.value : null;
+};
+expectEqual('revisions items', revisionCount('## Revisions\n\n- R1 2026-11-14: a\n- R2 2026-11-15: b\n'), '2');
+expectEqual('revisions headings', revisionCount('## Revisions\n\n### R1\ntext\n\n### R2\ntext\n'), '2');
+expectEqual('revisions plain items', revisionCount('## Revisions\n\n### R1\n- a\n- b\n'), '1');
+expectEqual('revisions none', revisionCount('## Revisions\n\n- None.\n'), null);
+
 // Anchor text: one line, at most 200 characters and "…".
 expectEqual('anchor text', logic.anchorText('  a\n\tb   c '), 'a b c');
 expectEqual('anchor clip', logic.anchorText('x'.repeat(250)), 'x'.repeat(200) + '…');
