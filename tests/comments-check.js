@@ -48,7 +48,7 @@ const buttons = (model) => { const s = model.state(); return { approve: s.approv
   expectEqual('empty count', model.state().count, 0);
   expectEqual('empty buttons', buttons(model), { approve: true, changes: false });
   expectEqual('empty unsent', model.state().unsent, false);
-  expectEqual('empty sections', model.state().sections, [
+  expectEqual('empty section counts', model.state().sectionCounts, [
     { count: 0, sectionComment: false }, { count: 0, sectionComment: false }]);
   const sent = model.begin('approve');
   expectEqual('approve body', sent, { decision: 'approve', sections: [], general: '', version: VERSION });
@@ -56,7 +56,8 @@ const buttons = (model) => { const s = model.state(); return { approve: s.approv
 }
 
 // 2. Document order: comments made out of order come back in document order, with the section
-// comment first. Two sections have the same heading and stay apart.
+// comment first. Two sections have the same heading and stay apart: each keeps its comments and
+// its place in the body.
 {
   const model = create({ sections: ['Approach', 'Steps', 'Approach'], compare, version: VERSION });
   const row = model.add(1, { kind: 'row', text: 'a \\| b | c', line: 30 }, { at: 30 });
@@ -81,23 +82,29 @@ const buttons = (model) => { const s = model.state(); return { approve: s.approv
   model.setText(later, '');
   expectEqual('filled', [row, quote, item, section, first, later].map(model.filled), [true, false, true, true, true, false]);
   expectEqual('count', model.state().count, 4);
-  expectEqual('section counts', model.state().sections, [
+  expectEqual('section counts', model.state().sectionCounts, [
     { count: 1, sectionComment: false }, { count: 3, sectionComment: true }, { count: 0, sectionComment: false }]);
+  model.setText(later, 'Second Approach.');
+  expectEqual('same heading counts', model.state().sectionCounts.map((c) => c.count), [1, 3, 1]);
+  expectEqual('count with the second Approach', model.state().count, 5);
   model.setGeneral('  ');
-  expectEqual('space general', model.state().count, 4);
+  expectEqual('space general', model.state().count, 5);
   model.setGeneral('Add a risk row.');
-  expectEqual('general count', model.state().count, 5);
+  expectEqual('general count', model.state().count, 6);
   expectEqual('buttons', buttons(model), { approve: true, changes: true });
   expectEqual('unsent', model.state().unsent, true);
   model.setText(quote, 'Why one box?');
-  expectEqual('quote count', model.state().count, 6);
+  expectEqual('quote count', model.state().count, 7);
 
   // Remove: the comment leaves its section, and the count follows.
-  model.remove(first);
-  expectEqual('removed', model.list(0).length, 0);
-  expectEqual('count after remove', model.state().count, 5);
-  model.remove(first);
-  expectEqual('remove twice', model.list().length, 5);
+  const extra = model.add(0, null, { at: 0 });
+  model.setText(extra, 'Gone soon.');
+  expectEqual('count before remove', model.state().count, 8);
+  model.remove(extra);
+  expectEqual('removed', model.list(0), [first]);
+  expectEqual('count after remove', model.state().count, 7);
+  model.remove(extra);
+  expectEqual('remove twice', model.list().length, 6);
 
   // Sending: one body, then no other submit until it ends. Text typed during the submit does not
   // change the body that was sent.
@@ -107,13 +114,15 @@ const buttons = (model) => { const s = model.state(); return { approve: s.approv
   expectEqual('second begin while sending', model.begin('changes'), null);
   expectEqual('approve while sending', model.begin('approve'), null);
   model.setText(section, 'Typed during the submit.');
-  expectEqual('body keeps the text', sent.sections[0].comment, 'Too vague.');
-  expectEqual('body headings', sent.sections.map((s) => s.heading), ['Steps', 'Steps', 'Steps', 'Steps']);
+  expectEqual('body keeps the text', sent.sections[1].comment, 'Too vague.');
+  expectEqual('body headings', sent.sections.map((s) => s.heading),
+    ['Approach', 'Steps', 'Steps', 'Steps', 'Steps', 'Approach']);
+  expectEqual('same heading comments', [sent.sections[0].comment, sent.sections[5].comment], ['ok', 'Second Approach.']);
   expectEqual('body anchors', sent.sections.map((s) => s.anchor || null), [
-    null, { kind: 'quote', text: 'one comment box' }, { kind: 'item', text: 'Check the "token"', line: 20 }, { kind: 'row', text: 'a \\| b | c', line: 30 }]);
+    { kind: 'item', text: 'First step', line: 5 }, null, { kind: 'quote', text: 'one comment box' }, { kind: 'item', text: 'Check the "token"', line: 20 }, { kind: 'row', text: 'a \\| b | c', line: 30 }, null]);
   expectEqual('body keys', Object.keys(sent), ['decision', 'sections', 'general', 'version']);
-  expectEqual('section entry keys', Object.keys(sent.sections[0]), ['heading', 'comment']);
-  expectEqual('anchored entry keys', Object.keys(sent.sections[2]), ['heading', 'comment', 'anchor']);
+  expectEqual('section entry keys', Object.keys(sent.sections[1]), ['heading', 'comment']);
+  expectEqual('anchored entry keys', Object.keys(sent.sections[0]), ['heading', 'comment', 'anchor']);
   body('changes-in-order', sent);
 
   // A failed submit: the comments stay, and a new submit sends the new text.
@@ -121,7 +130,7 @@ const buttons = (model) => { const s = model.state(); return { approve: s.approv
   expectEqual('after fail', { sending: model.state().sending, sent: model.state().sent }, { sending: false, sent: false });
   expectEqual('after fail buttons', buttons(model), { approve: true, changes: true });
   const retry = model.begin('changes');
-  expectEqual('retry text', retry.sections[0].comment, 'Typed during the submit.');
+  expectEqual('retry text', retry.sections[1].comment, 'Typed during the submit.');
   body('changes-after-fail', retry);
 
   // Sent: no submit can start again, and nothing is left unsent.
@@ -150,7 +159,7 @@ const buttons = (model) => { const s = model.state(); return { approve: s.approv
 // 4. A page with no "## " sections: only the general comment.
 {
   const model = create({ sections: [], compare, version: null });
-  expectEqual('no sections', model.state().sections, []);
+  expectEqual('no sections', model.state().sectionCounts, []);
   model.setGeneral('All comments here.');
   const sent = model.begin('changes');
   expectEqual('no sections body', sent, { decision: 'changes', sections: [], general: 'All comments here.', version: null });

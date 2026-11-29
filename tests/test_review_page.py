@@ -28,13 +28,19 @@ spec.loader.exec_module(rp)
 JS_RUNTIMES = (("gjs",), ("node",), ("bun",), ("deno", "run", "--allow-read"))
 
 
-def run_js_check(case, name):
-    """Run a headless check in tests/ with gjs, node, bun, or deno. Skip only when none is installed."""
+def start_js_check(name):
+    """Run a headless check in tests/ with gjs, node, bun, or deno. None when none is installed."""
     command = next((c for c in JS_RUNTIMES if shutil.which(c[0])), None)
     if not command:
-        case.skipTest("none of gjs, node, bun, deno is installed")
-    done = subprocess.run([shutil.which(command[0]), *command[1:], str(SKILL / "tests" / name),
+        return None
+    return subprocess.run([shutil.which(command[0]), *command[1:], str(SKILL / "tests" / name),
                            str(SKILL / "assets")], capture_output=True, text=True, timeout=60)
+
+
+def check_js_run(case, done):
+    """Skip when no runtime ran the check. Else assert that it passed, and return its output."""
+    if done is None:
+        case.skipTest("none of gjs, node, bun, deno is installed")
     case.assertEqual(done.returncode, 0, done.stdout + done.stderr)
     return done.stdout
 
@@ -134,7 +140,7 @@ class RawHtmlTest(ServerCase):
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
 
     def test_renderer_escapes_html(self):
-        run_js_check(self, "render-check.js")
+        check_js_run(self, start_js_check("render-check.js"))
 
 
 class StaticAssetTest(ServerCase):
@@ -303,34 +309,43 @@ class CommentModelTest(unittest.TestCase):
         "changes-in-order": [
             "Decision: CHANGES REQUESTED",
             "",
-            '1. Section "Steps": Too vague.',
-            '2. Section "Steps", quote "one comment box": Why one box?',
-            '3. Section "Steps", item "Check the \\"token\\"" (line 20): Add a test.',
+            '1. Section "Approach", item "First step" (line 5): ok',
+            '2. Section "Steps": Too vague.',
+            '3. Section "Steps", quote "one comment box": Why one box?',
+            '4. Section "Steps", item "Check the \\"token\\"" (line 20): Add a test.',
             "   And a note.",
-            '4. Section "Steps", row "a \\| b | c" (line 30): Say why.',
-            "5. General: Add a risk row.",
+            '5. Section "Steps", row "a \\| b | c" (line 30): Say why.',
+            '6. Section "Approach": Second Approach.',
+            "7. General: Add a risk row.",
         ],
         "changes-after-fail": [
             "Decision: CHANGES REQUESTED",
             "",
-            '1. Section "Steps": Typed during the submit.',
-            '2. Section "Steps", quote "one comment box": Why one box?',
-            '3. Section "Steps", item "Check the \\"token\\"" (line 20): Add a test.',
+            '1. Section "Approach", item "First step" (line 5): ok',
+            '2. Section "Steps": Typed during the submit.',
+            '3. Section "Steps", quote "one comment box": Why one box?',
+            '4. Section "Steps", item "Check the \\"token\\"" (line 20): Add a test.',
             "   And a note.",
-            '4. Section "Steps", row "a \\| b | c" (line 30): Say why.',
-            "5. General: Add a risk row.",
+            '5. Section "Steps", row "a \\| b | c" (line 30): Say why.',
+            '6. Section "Approach": Second Approach.',
+            "7. General: Add a risk row.",
         ],
         "changes-general-only": ["Decision: CHANGES REQUESTED", "", "1. General: Only this."],
         "approve-with-comments": ["Decision: APPROVED", "", '1. Section "One": ok', "2. General: Thanks."],
         "changes-no-sections": ["Decision: CHANGES REQUESTED", "", "1. General: All comments here."],
     }
 
+    @classmethod
+    def setUpClass(cls):
+        # One run of comments-check.js serves both tests.
+        cls.done = start_js_check("comments-check.js")
+
     def test_comment_model_runs_headless(self):
-        output = run_js_check(self, "comments-check.js")
+        output = check_js_run(self, self.done)
         self.assertIn("all checks passed", output)
 
     def test_page_bodies_give_the_expected_reply(self):
-        output = run_js_check(self, "comments-check.js")
+        output = check_js_run(self, self.done)
         bodies = {}
         for line in output.splitlines():
             if line.startswith("BODY "):

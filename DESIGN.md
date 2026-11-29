@@ -46,11 +46,11 @@ model does not read it, except through `compare`.
 Operations:
 
 - `add(section, anchor, view)`: a new empty comment at its place in document order.
-- `setText(comment, text)`, `remove(comment)`, and `setGeneral(text)`. Each textarea calls one of
-  them on input.
+- `setText(comment, text)` and `setGeneral(text)`. Each textarea calls one of them on input.
+- `remove(comment)`. The view calls it when a comment closes with no text, or on **Remove**.
 - `list(section)`: the comments of one section in document order. `list()` gives all of them.
 - `filled(comment)`: whether the comment counts, that is, has text other than space.
-- `state()`: `count`, `sections` (`count` and `sectionComment` for each section), `approve` and
+- `state()`: `count`, `sectionCounts` (`count` and `sectionComment` for each section), `approve` and
   `changes` (whether each button is enabled), `sending`, `sent`, and `unsent` (comments that were
   not sent, for the warning when the tab closes).
 - `begin(decision)`: the submit body, or `null` when a submit is in flight or done.

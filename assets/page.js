@@ -480,11 +480,12 @@
     view.card.classList.remove('editing');
     if (!comment.anchor) view.box.button.setAttribute('aria-expanded', 'false');
     view.shown.textContent = value;
-    if (!model.filled(comment)) removeComment(comment);
+    const kept = model.filled(comment);
+    if (!kept) removeComment(comment);
     refresh();
     if (!returnFocus) return;
     const opener = view.opener && view.opener.isConnected ? view.opener : null;
-    if (value) view.card.focus({ preventScroll: true });
+    if (kept) view.card.focus({ preventScroll: true });
     else (opener || view.box.button).focus({ preventScroll: true });
   }
 
@@ -603,7 +604,7 @@
     $('changes').disabled = !state.changes;
     $('approve').disabled = !state.approve;
     boxes.forEach((box) => {
-      const { count, sectionComment } = state.sections[box.index];
+      const { count, sectionComment } = state.sectionCounts[box.index];
       box.section.classList.toggle('has-comment', count > 0);
       box.button.classList.toggle('has', sectionComment);
       box.label.textContent = sectionComment ? 'Edit comment' : 'Comment';

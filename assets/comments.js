@@ -63,7 +63,7 @@
       const open = !sent && !sending;
       return {
         count,
-        sections: counts,
+        sectionCounts: counts,
         approve: open,
         changes: open && count > 0,
         sending,
