@@ -38,13 +38,23 @@ in its copy of `page.js` all sit between the comment model and the view. So a se
   The section comment always comes first.
 - `version`: the file version that the page showed. The submit body carries it.
 
-A comment is `{ section, anchor, text, view }`. `anchor` is `null` for a section comment, or
-`{ kind, text, line }`. `view` holds the view's own data (card, range, target) and the model does
-not read it, except through `compare`.
+A comment is `{ section, anchor, text, view }`. `section` is the index of its heading in
+`sections`, so two sections with the same heading stay apart. `anchor` is `null` for a section
+comment, or `{ kind, text, line }`. `view` holds the view's own data (card, range, target) and the
+model does not read it, except through `compare`.
 
-Operations: `add`, `setText`, `remove`, `list`, `setGeneral`, `state` (the count, and whether each
-button is enabled), `begin(decision)` (the submit body, or `null` when a submit is in flight or
-done), `fail`, and `finish`.
+Operations:
+
+- `add(section, anchor, view)`: a new empty comment at its place in document order.
+- `setText(comment, text)`, `remove(comment)`, and `setGeneral(text)`. Each textarea calls one of
+  them on input.
+- `list(section)`: the comments of one section in document order. `list()` gives all of them.
+- `filled(comment)`: whether the comment counts, that is, has text other than space.
+- `state()`: `count`, `sections` (`count` and `sectionComment` for each section), `approve` and
+  `changes` (whether each button is enabled), `sending`, `sent`, and `unsent` (comments that were
+  not sent, for the warning when the tab closes).
+- `begin(decision)`: the submit body, or `null` when a submit is in flight or done.
+- `fail()`: the submit failed, and a new one can start. `finish()`: the reply was sent.
 
 ## Follow-ups
 

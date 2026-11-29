@@ -126,17 +126,20 @@ The tests start the real server on a free port. They cover these cases:
 - bad bodies (invalid JSON, invalid UTF-8, deep nesting, wrong types), which get a 400 JSON answer;
 - the version that the submitting page showed, and the warning when the file changed;
 - the stop after one submit, also when the response write fails;
-- the `--deliver stdout` command, and `--deliver hc` with a fake `hc` program.
+- the `--deliver stdout` command, and `--deliver hc` with a fake `hc` program;
+- the submit bodies that `comments-check.js` prints: the server's parser takes each one, and the
+  reply text is the expected one.
 
 The tests also check that the
 server sends each script, style, and font that the page loads, with its type, that the CSP allows
 fonts only from the server, and that other paths get 404. One test runs
-`render-check.js` with `gjs`, `node`, `bun`, or `deno`. It is skipped only when none is installed.
-It checks that the renderer shows raw HTML as text.
+`render-check.js` with `gjs`, `node`, `bun`, or `deno`, and two run `comments-check.js`. They are
+skipped only when none is installed. The render check checks that the renderer shows raw HTML as
+text.
 
 ## Render check of real files
 
-`render-check.js` loads `marked` and `page.js` in `gjs`, `node`, `bun`, or `deno`. These runtimes
+`render-check.js` loads `marked` and `logic.js` in `gjs`, `node`, `bun`, or `deno`. These runtimes
 have no DOM. For each file it checks that every `##` section outside a code fence appears once, and
 that the number of tables and code blocks is the same in the file and in the rendered HTML. It also
 checks the semantic components: the kind of document from the `#` heading, three or more metadata
@@ -152,7 +155,19 @@ result, chip, tier, revision count, and warning text, and that metadata values s
 node review-page/tests/render-check.js review-page/assets <plan-or-packet.md>...
 ```
 
-Limit: this check does not test CSS, layout, or the DOM code of `page.js`. Use scenarios 1, 9, and 10 for
-them.
+Limit: this check does not test CSS, layout, or the DOM code of `page.js`. Use scenarios 1, 9, and
+10 for them.
+
+## Check of the comment model
+
+`comments-check.js` loads `comments.js` in the same runtimes, with no DOM. It checks the document
+order of the comments (the section comment first, then the anchored comments by a plain `compare`),
+two sections with the same heading, the counts, the button rules, and the sending and sent states:
+one body for each submit, text typed during a submit, a failed submit, and no submit after the
+reply. It prints each submit body as a line `BODY <name> <json>` for the unit tests.
+
+```text
+node review-page/tests/comments-check.js review-page/assets
+```
 For screenshots with a browser tool such as Playwright, set `BROWSER=true` and open the printed URL
 in the tool.
