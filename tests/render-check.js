@@ -1,7 +1,7 @@
 // Headless check of the page logic under gjs, node, deno, or bun (no DOM).
 // Usage: <runtime> review-page/tests/render-check.js <assets dir> <markdown file>...
 // (gjs: `gjs render-check.js ...`; node: `node render-check.js ...`; deno: `deno run -A render-check.js ...`)
-// It loads marked and page.js, splits each file, renders each part, and checks the result. It also
+// It loads marked and logic.js, splits each file, renders each part, and checks the result. It also
 // checks the semantic components: the kind, the metadata, the risk tier, and the focus lanes.
 // It cannot check CSS, layout, or the DOM code of page.js.
 const decoder = new TextDecoder('utf-8');
@@ -30,7 +30,7 @@ const files = ARGS.slice(1);
 
 globalThis.window = globalThis;
 (0, eval)(read(assets + '/marked.umd.js'));
-(0, eval)(read(assets + '/page.js'));
+(0, eval)(read(assets + '/logic.js'));
 const logic = globalThis.ReviewLogic;
 const marked = logic.configure(globalThis.marked);
 let failures = 0;

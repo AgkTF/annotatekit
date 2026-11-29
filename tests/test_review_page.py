@@ -25,6 +25,20 @@ rp = importlib.util.module_from_spec(spec)
 sys.modules["review_page"] = rp
 spec.loader.exec_module(rp)
 
+JS_RUNTIMES = (("gjs",), ("node",), ("bun",), ("deno", "run", "--allow-read"))
+
+
+def run_js_check(case, name):
+    """Run a headless check in tests/ with gjs, node, bun, or deno. Skip only when none is installed."""
+    command = next((c for c in JS_RUNTIMES if shutil.which(c[0])), None)
+    if not command:
+        case.skipTest("none of gjs, node, bun, deno is installed")
+    done = subprocess.run([shutil.which(command[0]), *command[1:], str(SKILL / "tests" / name),
+                           str(SKILL / "assets")], capture_output=True, text=True, timeout=60)
+    case.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+    return done.stdout
+
+
 HOSTILE = '# Plan\n\n## One\n\n<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n## Two\n\ntext\n'
 
 
@@ -120,14 +134,7 @@ class RawHtmlTest(ServerCase):
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
 
     def test_renderer_escapes_html(self):
-        # render-check.js runs under gjs, node, deno, or bun. Skip only when none is installed.
-        commands = (("gjs",), ("node",), ("bun",), ("deno", "run", "--allow-read"))
-        command = next((c for c in commands if shutil.which(c[0])), None)
-        if not command:
-            self.skipTest("none of gjs, node, bun, deno is installed")
-        done = subprocess.run([shutil.which(command[0]), *command[1:], str(SKILL / "tests" / "render-check.js"),
-                               str(SKILL / "assets")], capture_output=True, text=True, timeout=60)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        run_js_check(self, "render-check.js")
 
 
 class StaticAssetTest(ServerCase):
@@ -164,7 +171,7 @@ class StaticAssetTest(ServerCase):
 
     def test_page_and_css_load_nothing_from_outside(self):
         assets = SKILL / "assets"
-        for name in ("page.html", "page.css", "page.js", "code.js"):
+        for name in ("page.html", "page.css", "logic.js", "comments.js", "page.js", "code.js"):
             text = (assets / name).read_text()
             self.assertNotRegex(text, r"(?:src|href|url\(|from )\s*=?\s*[\"']?https?://", name)
             self.assertNotIn("@import", text, name)
@@ -286,6 +293,56 @@ class ReplyFormatTest(unittest.TestCase):
     def test_anchor_text_is_one_line(self):
         line = self.comment_line({"kind": "quote", "text": "two\nlines\x1b[2J", "line": None})
         self.assertEqual(line, '1. Section "Approach", quote "two lines [2J": Say why.')
+
+
+class CommentModelTest(unittest.TestCase):
+    """comments.js builds the submit body in JS, and the server parses it in Python."""
+
+    REPLIES = {
+        "approve-empty": ["Decision: APPROVED"],
+        "changes-in-order": [
+            "Decision: CHANGES REQUESTED",
+            "",
+            '1. Section "Steps": Too vague.',
+            '2. Section "Steps", quote "one comment box": Why one box?',
+            '3. Section "Steps", item "Check the \\"token\\"" (line 20): Add a test.',
+            "   And a note.",
+            '4. Section "Steps", row "a \\| b | c" (line 30): Say why.',
+            "5. General: Add a risk row.",
+        ],
+        "changes-after-fail": [
+            "Decision: CHANGES REQUESTED",
+            "",
+            '1. Section "Steps": Typed during the submit.',
+            '2. Section "Steps", quote "one comment box": Why one box?',
+            '3. Section "Steps", item "Check the \\"token\\"" (line 20): Add a test.',
+            "   And a note.",
+            '4. Section "Steps", row "a \\| b | c" (line 30): Say why.',
+            "5. General: Add a risk row.",
+        ],
+        "changes-general-only": ["Decision: CHANGES REQUESTED", "", "1. General: Only this."],
+        "approve-with-comments": ["Decision: APPROVED", "", '1. Section "One": ok', "2. General: Thanks."],
+        "changes-no-sections": ["Decision: CHANGES REQUESTED", "", "1. General: All comments here."],
+    }
+
+    def test_comment_model_runs_headless(self):
+        output = run_js_check(self, "comments-check.js")
+        self.assertIn("all checks passed", output)
+
+    def test_page_bodies_give_the_expected_reply(self):
+        output = run_js_check(self, "comments-check.js")
+        bodies = {}
+        for line in output.splitlines():
+            if line.startswith("BODY "):
+                name, body = line[5:].split(" ", 1)
+                bodies[name] = json.loads(body)
+        self.assertEqual(sorted(bodies), sorted(self.REPLIES))
+        for name, body in bodies.items():
+            decision, comments, version = rp.parse_submission(body)
+            self.assertEqual(version, body["version"], name)
+            text = rp.format_reply("/tmp/plan.md", version, decision, False, comments)
+            self.assertEqual(text.splitlines(), ["[review-page] /tmp/plan.md", f"Version: {version}",
+                                                 *self.REPLIES[name]], name)
 
 
 class SubmitTest(ServerCase):
