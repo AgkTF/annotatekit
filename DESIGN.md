@@ -24,9 +24,9 @@ Before this split, `page.js` had the document logic in part 1 and everything els
 part 2, the textareas held the comment text, so the count, the button rules, and the submit body
 read the DOM. Nothing could test them without a browser.
 
-A second consumer is the evidence for the seam: the layout hooks
-in its copy of `page.js` all sit between the comment model and the view. So a second layout keeps
-`logic.js` and `comments.js`, and changes only the view.
+A second consumer is the evidence for the seam: the layout hooks in its copy of `page.js` all
+sit between the comment model and the view. So a second layout keeps `logic.js` and
+`comments.js`, and changes only the view.
 
 ## The comment model
 
@@ -58,8 +58,4 @@ Operations:
 
 ## Follow-ups
 
-- Server seam: a second consumer overrides `Review.submit` and copies its lock and its finish step,
-  because the method mixes the reply policy and the one-reply guard. A `compose(payload)` method
-  that returns the reply text would let a subclass change only the policy. Do it when a consumer
-  uses the server as a library again.
 - A committed browser test of the view. Today the view has the hand scenarios only.
