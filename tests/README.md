@@ -108,8 +108,12 @@ Select **Request changes**. Pass when:
 ## 11. The comment list after APPROVED
 
 The agent opens a plan on the page with `review-page.py open <file> --deliver stdout`. Write one section comment and one
-general comment. Select **Approve**. Pass when the agent's first message after the reply lists both
-comments, each with its answer or action, and not only the status line.
+general comment. Select **Approve**. Pass when:
+
+- the agent's last message of the turn, after every tool call, lists both comments, each with its
+  answer or action, and not only the status line;
+- that message ends with one question: continue with the next step?
+- the agent starts the next step only after you answer yes.
 
 ## Automated checks
 
