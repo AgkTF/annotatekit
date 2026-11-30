@@ -436,10 +436,27 @@ def start(path, deliver="stdout", title=None):
 
 
 def open_browser(url):
+    """Open the URL with the browser's stdout and stderr sent to /dev/null.
+
+    A browser that inherits the command's output writes log lines there and keeps a pipe on it
+    open after the command exits. No server thread runs yet, so the descriptor swap is safe.
+    """
+    sys.stdout.flush()
+    sys.stderr.flush()
+    saved = [os.dup(1), os.dup(2)]
+    devnull = os.open(os.devnull, os.O_WRONLY)
     try:
-        opened = webbrowser.open(url)
-    except Exception:  # webbrowser can fail in many ways; the URL is already printed
-        opened = False
+        os.dup2(devnull, 1)
+        os.dup2(devnull, 2)
+        try:
+            opened = webbrowser.open(url)
+        except Exception:  # webbrowser can fail in many ways; the URL is already printed
+            opened = False
+    finally:
+        os.dup2(saved[0], 1)
+        os.dup2(saved[1], 2)
+        for descriptor in (devnull, *saved):
+            os.close(descriptor)
     if not opened:
         print("review-page: no browser opened. Open the URL by hand.", file=sys.stderr)
 

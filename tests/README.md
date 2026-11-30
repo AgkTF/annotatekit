@@ -24,7 +24,9 @@ Open one plan and one packet from a repository with `review-page.py open <file>`
 ## 2. Approve
 
 Select **Approve** with no comment. Pass when the page shows `Reply sent` with the target, and the
-command prints a reply with `Decision: APPROVED` and no numbered line.
+command prints a reply with `Decision: APPROVED` and no numbered line. With `--deliver stdout`, pass
+only when the command exits after the reply, and its output holds only the `Review page:` line and
+the reply.
 
 ## 3. Request changes
 

@@ -626,6 +626,41 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(lines[:2], ["send", "t99"])
             self.assertEqual(lines[2], f"[review-page] {path.resolve()}")  # first line of the reply argument
 
+    def test_browser_output_does_not_hold_the_command_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pid_file = Path(directory) / "child.pid"
+            browser = Path(directory) / "browser"
+            browser.write_text("#!/bin/sh\necho browser-noise-out\necho browser-noise-err >&2\n"
+                               f'sleep 30 &\necho $! > "{pid_file}"\nexit 0\n')
+            browser.chmod(browser.stat().st_mode | stat.S_IEXEC)
+            path = Path(directory) / "plan.md"
+            path.write_text(HOSTILE)
+            process = self.run_command("open", str(path), env={"BROWSER": str(browser)})
+            self.addCleanup(process.kill)
+            try:
+                first = process.stdout.readline().strip()
+                self.assertTrue(first.startswith("Review page: http://127.0.0.1:"), first)
+                base = first.split(": ", 1)[1]
+                status, _, body = request(base + "doc")
+                self.assertEqual(status, 200)
+                version = json.loads(body)["version"]
+                status, _, _ = request(base + "submit", "POST", {"decision": "approve", "version": version})
+                self.assertEqual(status, 200)
+                out, err = process.communicate(timeout=15)  # a pipe held by the browser never ends
+            finally:
+                self.kill_pid_in(pid_file)  # the browser's child outlives the command
+            self.assertEqual(process.returncode, 0, err)
+            reply = rp.format_reply(str(path.resolve()), version, "approve", False, [])
+            self.assertEqual(out, reply + "\n")
+            self.assertEqual(err, "")
+
+    @staticmethod
+    def kill_pid_in(pid_file):
+        try:
+            os.kill(int(pid_file.read_text()), 9)
+        except (OSError, ValueError):
+            pass
+
     def test_hc_send_failure_keeps_the_server_for_a_retry(self):
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / "bin"
