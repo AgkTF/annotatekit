@@ -397,7 +397,8 @@ def make_repository():
     """A temporary Git repository for the file viewer, and a directory outside it.
 
     Tracked: `src/app.py`, `docs/note.md`, `blob.bin` (a NUL byte), `big.txt` (over 1 MB),
-    `out-link` (a symlink to a file outside), and `in-link` (a symlink to `src/app.py`).
+    `out-link` (a symlink to a file outside), `in-link` (a symlink to `src/app.py`), `env-link`
+    (a symlink to `.env`), and `config-link` (a symlink to `.git/config`).
     Ignored and untracked: `.env`.
     """
     base = Path(tempfile.mkdtemp(prefix="review-page-repo-"))
@@ -413,8 +414,11 @@ def make_repository():
     (base / "outside.txt").write_text("outside\n")
     os.symlink(base / "outside.txt", repo / "out-link")
     os.symlink("src/app.py", repo / "in-link")
+    os.symlink(".env", repo / "env-link")
+    os.symlink(".git/config", repo / "config-link")
     git(repo, "init", "-q")
-    git(repo, "add", "src/app.py", "docs/note.md", "blob.bin", "big.txt", ".gitignore", "out-link", "in-link")
+    git(repo, "add", "src/app.py", "docs/note.md", "blob.bin", "big.txt", ".gitignore", "out-link", "in-link",
+        "env-link", "config-link")
     return base, repo
 
 
@@ -438,8 +442,9 @@ class FileViewerTest(ServerCase):
         self.assertEqual(status, 200)
         self.assertTrue(headers["Content-Type"].startswith("application/json"))
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
-        self.assertEqual(json.loads(body)["files"], [".gitignore", "big.txt", "blob.bin", "docs/note.md",
-                                                     "in-link", "out-link", "src/app.py"])
+        self.assertEqual(json.loads(body)["files"], [".gitignore", "big.txt", "blob.bin", "config-link",
+                                                     "docs/note.md", "env-link", "in-link", "out-link",
+                                                     "src/app.py"])
 
     def test_a_tracked_text_file_is_sent(self):
         run = self.start(root=self.repo)
@@ -464,6 +469,8 @@ class FileViewerTest(ServerCase):
             str(self.base / "outside.txt"),  # an absolute path
             str(self.repo / "src" / "app.py"),  # an absolute path inside the root
             "out-link",  # a tracked symlink out of the root
+            "env-link",  # a tracked symlink to the ignored .env inside the root
+            "config-link",  # a tracked symlink to .git/config inside the root
             "blob.bin",  # binary: a NUL byte
             "big.txt",  # over 1 MB
             "src",  # a directory

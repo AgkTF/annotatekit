@@ -244,8 +244,9 @@ class Review:
     def source(self, name):
         """The text of one tracked file, or None when the file viewer may not send it.
 
-        The file must be on the list from start, resolve inside the root (also through a
-        symlink), be a regular file of at most MAX_SOURCE_BYTES, and have no NUL byte.
+        The name must be on the list from start, and so must the file that it resolves to: a
+        tracked symlink to an ignored file, such as `.env`, or into `.git/` is refused. The file
+        must be a regular file of at most MAX_SOURCE_BYTES, with no NUL byte.
         """
         if self.root is None or name not in self.tracked_set:
             return None
@@ -253,7 +254,8 @@ class Review:
             real = (self.root / name).resolve(strict=True)
         except (OSError, RuntimeError):
             return None
-        if not real.is_relative_to(self.root):
+        target = real.relative_to(self.root).as_posix() if real.is_relative_to(self.root) else None
+        if target not in self.tracked_set:
             return None
         # O_NONBLOCK: a FIFO put in place of a tracked file must not hang the request.
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
