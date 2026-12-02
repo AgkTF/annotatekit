@@ -10,13 +10,17 @@ before a change to `assets/*.js` or `scripts/review-page.py`.
 | Layer | File | Holds | Needs a DOM | Tested by |
 | --- | --- | --- | --- | --- |
 | Reply protocol | `scripts/review-page.py` | Payload checks, reply format, version check, one reply | No | `tests/test_review_page.py` |
-| Transport | `scripts/review-page.py` | Loopback server, token, Host and Origin checks, static files, delivery | No | `tests/test_review_page.py` |
+| Transport | `scripts/review-page.py` | Loopback server, token, Host and Origin checks, static files, delivery, tracked files for the file viewer | No | `tests/test_review_page.py` |
 | Document logic | `assets/logic.js` | Safe Markdown renderer, sections, source lines, document kinds, tones, facts | No | `tests/render-check.js` |
 | Comment model | `assets/comments.js` | Comments for each section, their order and text, counts, button rules, submit state, submit body | No | `tests/comments-check.js` |
+| File rules | `assets/files.js` | File references and short names, card lines, tabs, reference stepper, languages, lines of highlighted code | No | `tests/files-check.js` |
+| File view | `assets/viewer.js` | File links, hover card, panel, notes, ruler, page slide | Yes | Scenario 12 in `tests/README.md` |
 | View | `assets/page.js` | Page building, decoration, note cards, anchors from the DOM, selection, outline, theme, fetch | Yes | Scenarios in `tests/README.md` |
 
 The rule: a layer uses only the layers above it in the table. `comments.js` never reads the DOM,
-and `page.js` never decides a rule of the reply.
+and `page.js` never decides a rule of the reply. `files.js` never reads the DOM. `viewer.js` reads
+the markup that `page.js` builds (`.lane`, `.section-title`, `.section-head`), and `page.js` calls
+`ReviewViewer.attach` after it builds the sections.
 
 ## What was mixed, and why it moves
 

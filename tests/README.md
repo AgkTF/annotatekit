@@ -134,6 +134,38 @@ general comment. Select **Approve**. Pass when:
 2. that message ends with one question: continue with the next step?
 3. the agent starts the next step only after you answer yes.
 
+## 12. The file viewer
+
+Write a packet whose "Read every line" group names a tracked file with a line, for example
+`review-page/assets/page.js:837-860`, and other groups that name the same file at other lines. Add a
+short name that one tracked file has, such as `review-page.py`, a short name that many files have,
+such as `SKILL.md`, and `.env` and `../outside.txt`. Open it with
+`BROWSER=true review-page.py open <packet> --root <repo>` in a browser tool such as Playwright, at
+1440 px wide. Pass when:
+
+1. the tracked paths and the unique short name are links; `SKILL.md`, `.env`, and
+   `../outside.txt` are not;
+2. pointing at the "Read every line" link for 350 ms shows a card below it with that range
+   highlighted, 3 lines before it, at most 10 lines of the range, and "⋯ N more lines in the
+   range";
+3. a click on the link opens the panel on the right, scrolled to the line, with the range
+   highlighted; the note above the first line names the lane number, the lane, and the item text;
+   the reading column ends before the panel starts, and the comments fold under their sections;
+4. the stepper shows the place of the reference, such as `5 / 5`; `]` moves to the next reference in
+   line order, and the document scrolls to its link, which flashes; a click on a ruler marker or on
+   a note does the same;
+5. a link to another file opens a second tab; going back to the first tab keeps its scroll position;
+   a seventh file closes the oldest tab;
+6. while the panel is open, a card for another link never covers the panel, and the link that the
+   panel shows gets no card; Esc closes the card first, then the panel, and the page slides back;
+7. at 800 px wide, the panel takes the full width;
+8. a link to a binary file or a file over 1 MB shows "This file cannot be shown" in the card and in
+   the panel;
+9. in a light and in a dark theme, the links, the card, and the panel are readable, and the browser
+   console shows no error.
+
+Then open the same packet without `--root`. Pass when no code span is a link.
+
 ## Automated checks
 
 ```text
@@ -153,13 +185,17 @@ The tests start the real server on a free port. They cover these cases:
 - the stop after one submit, also when the response write fails;
 - the `--deliver stdout` command, and `--deliver hc` with a fake `hc` program;
 - the submit bodies that `comments-check.js` prints: the server's parser takes each one, and the
-  reply text is the expected one.
+  reply text is the expected one;
+- the file viewer on a temporary Git repository: the `files` list, a tracked file, a path with a
+  line (404), and the same 404 for an ignored `.env`, `../x`, an absolute path, a tracked symlink out
+  of the root, a binary file, a file over 1 MB, and a directory; 403 without the token; an empty
+  list and no file without `--root`; and exit 7 for a `--root` outside a work tree.
 
 The tests also check that the
 server sends each script, style, and font that the page loads, with its type, that the CSP allows
 fonts only from the server, and that other paths get 404. One test runs
-`render-check.js` with `gjs`, `node`, `bun`, or `deno`, and two use the output of one run of
-`comments-check.js`. They are skipped only when none is installed. The render check checks that
+`render-check.js` with `gjs`, `node`, `bun`, or `deno`, two use the output of one run of
+`comments-check.js`, and one runs `files-check.js`. They are skipped only when none is installed. The render check checks that
 the renderer shows raw HTML as text.
 
 ## Render check of real files
@@ -200,4 +236,16 @@ line `BODY <name> <json>` for the unit tests.
 
 ```text
 node review-page/tests/comments-check.js review-page/assets
+```
+
+## Check of the file rules
+
+`files-check.js` loads `files.js` in the same runtimes, with no DOM. It checks the references
+(`path`, `path:N`, `path:N-M`, and text that is no reference), the short names (unique and repeated),
+the lines of the hover card, the tabs (at most 6, the scroll of each), the reference stepper, the
+language of each extension (only languages that `code.js` registers), and the split of highlighted
+HTML into lines.
+
+```text
+node review-page/tests/files-check.js review-page/assets
 ```
