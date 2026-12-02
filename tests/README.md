@@ -162,7 +162,7 @@ such as `SKILL.md`, and `.env` and `../outside.txt`. Open it with
 8. a link to a binary file or a file over 1 MB shows "This file cannot be shown" in the card and in
    the panel;
 9. in a light and in a dark theme, the links, the card, and the panel are readable, and the browser
-   console shows no error.
+   console shows no error other than the 404 of a refused file.
 
 Then open the same packet without `--root`. Pass when no code span is a link.
 
