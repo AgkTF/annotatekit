@@ -15,7 +15,10 @@
   let tracked = null; // ReviewFiles.create() of the tracked files
   const texts = new Map(); // path -> Promise of { lines } or { error }
   const tabs = files.createTabs();
-  const desk = { panel: null, body: null, bodyTab: null, shift: 0, last: null };
+  // The open panel: its element, the scrolled body and the tab it shows, the slide of the page,
+  // and the last link that opened it.
+  const panelState = { panel: null, body: null, bodyTab: null, shift: 0, last: null };
+  let returningFocus = false; // the panel closes and gives the focus back: no card for that focus
   const card = { node: null, link: null, showTimer: 0, hideTimer: 0 };
 
   function el(tag, className, text) {
@@ -36,9 +39,9 @@
   }
 
   function pathParts(path) {
-    const slash = path.lastIndexOf('/');
+    const { dir, name } = files.splitPath(path);
     const node = document.createDocumentFragment();
-    node.append(el('span', 'fv-dir', path.slice(0, slash + 1)), el('span', 'fv-base', path.slice(slash + 1)));
+    node.append(el('span', 'fv-dir', dir), el('span', 'fv-base', name));
     return node;
   }
 
@@ -56,7 +59,7 @@
         .then((response) => (response.ok ? response.json() : null))
         .then((data) => (data && typeof data.text === 'string'
           ? { lines: files.highlightLines(data.text, files.language(path), root.hljs) }
-          : { error: 'This file cannot be shown. The server sends only text files of at most 1 MB.' }))
+          : { error: 'This file cannot be shown. It is not a text file, or it is too large.' }))
         .catch(() => {
           texts.delete(path);
           return { error: 'The server did not answer.' };
@@ -152,12 +155,12 @@
     const tab = tabs.open(path);
     tab.refs = refsTo(path);
     tab.cur = tab.refs.findIndex((ref) => ref.link === link);
-    desk.last = link;
-    if (!desk.panel) {
-      desk.panel = el('aside', 'fv-panel');
-      desk.panel.setAttribute('aria-label', 'Files');
+    panelState.last = link;
+    if (!panelState.panel) {
+      panelState.panel = el('aside', 'fv-panel');
+      panelState.panel.setAttribute('aria-label', 'Files');
       document.body.classList.add('fv-open');
-      document.body.append(desk.panel);
+      document.body.append(panelState.panel);
     }
     shift();
     // A network failure is not kept in `texts`: the next open asks again.
@@ -165,54 +168,58 @@
       tab.data = null;
       render(true);
       tab.data = await load(path);
-      if (!desk.panel || tabs.current() !== tab) return; // closed or moved on while loading
+      if (!panelState.panel || tabs.current() !== tab) return; // closed or moved on while loading
     }
     render(true);
   }
 
   function close(returnFocus = true) {
-    if (!desk.panel) return;
-    tabs.save(desk.body ? desk.body.scrollTop : null);
-    desk.panel.remove();
-    desk.panel = null;
-    desk.body = null;
-    desk.bodyTab = null;
-    desk.shift = 0;
+    if (!panelState.panel) return;
+    tabs.save(panelState.body ? panelState.body.scrollTop : null);
+    panelState.panel.remove();
+    panelState.panel = null;
+    panelState.body = null;
+    panelState.bodyTab = null;
+    panelState.shift = 0;
     document.querySelector('.layout').style.transform = '';
     document.body.classList.remove('fv-open');
     markDoc(null);
-    if (returnFocus && desk.last && document.contains(desk.last)) desk.last.focus({ preventScroll: true });
+    if (returnFocus && panelState.last && document.contains(panelState.last)) {
+      returningFocus = true; // the focus listener runs at once, inside focus()
+      panelState.last.focus({ preventScroll: true });
+      returningFocus = false;
+    }
   }
 
   // Slide the page left just enough that the reading column ends where the panel starts.
   function shift() {
-    if (!desk.panel) return;
+    if (!panelState.panel) return;
     const layout = document.querySelector('.layout');
     if (window.matchMedia(NARROW).matches) {
-      desk.panel.style.width = '';
+      panelState.panel.style.width = '';
       layout.style.transform = '';
-      desk.shift = 0;
+      panelState.shift = 0;
       return;
     }
     const head = document.querySelector('#sections .section-head') || document.getElementById('doc');
     const doc = document.getElementById('doc');
-    const readRight = head.getBoundingClientRect().right + desk.shift;
-    const maxShift = Math.max(0, doc.getBoundingClientRect().left + desk.shift - 24);
+    const readRight = head.getBoundingClientRect().right + panelState.shift;
+    const maxShift = Math.max(0, doc.getBoundingClientRect().left + panelState.shift - 24);
     const width = Math.min(Math.max(window.innerWidth - (readRight - maxShift) - GAP, 480), 820);
     const need = readRight + GAP - (window.innerWidth - width);
-    desk.shift = Math.min(Math.max(need, 0), maxShift);
-    desk.panel.style.width = width + 'px';
-    layout.style.transform = desk.shift ? 'translateX(' + -desk.shift + 'px)' : '';
+    panelState.shift = Math.min(Math.max(need, 0), maxShift);
+    panelState.panel.style.width = width + 'px';
+    layout.style.transform = panelState.shift ? 'translateX(' + -panelState.shift + 'px)' : '';
   }
 
   function saveScroll() {
-    if (desk.body && desk.bodyTab) desk.bodyTab.scroll = desk.body.scrollTop;
+    if (panelState.body && panelState.bodyTab) panelState.bodyTab.scroll = panelState.body.scrollTop;
   }
 
   function render(jump) {
     saveScroll();
     const tab = tabs.current();
-    const panel = desk.panel;
+    const panel = panelState.panel;
     panel.textContent = '';
 
     // One header row: the tabs, then the reference stepper and ×.
@@ -224,14 +231,14 @@
       item.setAttribute('role', 'tab');
       item.setAttribute('aria-selected', String(t === tab));
       item.title = t.path;
-      item.append(el('span', 'fv-tab-name', t.path.slice(t.path.lastIndexOf('/') + 1)));
-      const x = el('span', 'fv-tab-x', '×');
-      x.title = 'Close the tab';
-      x.addEventListener('click', (event) => {
+      item.append(el('span', 'fv-tab-name', files.splitPath(t.path).name));
+      const tabClose = el('span', 'fv-tab-x', '×');
+      tabClose.title = 'Close the tab';
+      tabClose.addEventListener('click', (event) => {
         event.stopPropagation();
         closeTab(t);
       });
-      item.append(x);
+      item.append(tabClose);
       item.addEventListener('click', () => {
         if (t !== tabs.current()) select(t);
       });
@@ -248,9 +255,9 @@
       stepper.append(prev, el('span', 'fv-step-label', label), next);
       tools.append(stepper);
     }
-    const x = button('fv-btn fv-close', '×', 'Close the files (Esc)');
-    x.addEventListener('click', () => close());
-    tools.append(x);
+    const panelClose = button('fv-btn fv-close', '×', 'Close the files (Esc)');
+    panelClose.addEventListener('click', () => close());
+    tools.append(panelClose);
     head.append(strip, tools);
 
     const path = el('div', 'fv-path');
@@ -261,8 +268,8 @@
     const wrap = el('div', 'fv-main');
     wrap.append(body, ruler);
     panel.append(head, path, wrap);
-    desk.body = body;
-    desk.bodyTab = tab.data && !tab.data.error ? tab : null; // keep the scroll of a shown file only
+    panelState.body = body;
+    panelState.bodyTab = tab.data && !tab.data.error ? tab : null; // keep the scroll of a shown file only
 
     if (!tab.data) {
       body.append(el('p', 'fv-missing', 'Loading…'));
@@ -300,7 +307,8 @@
         note.append(el('span', 'fv-num'), noteChip(ref, tab));
         code.append(note);
       });
-      const hit = cur && cur.start && n >= cur.start && n <= cur.end;
+      // Clamped like the notes and the ruler: a line past the end marks the last line.
+      const hit = cur && cur.start && n >= Math.min(cur.start, lines.length) && n <= Math.min(cur.end, lines.length);
       code.append(codeLine(n, lines[n - 1], hit));
     }
     body.append(code);
@@ -363,7 +371,7 @@
       return;
     }
     if (wasCurrent) {
-      desk.bodyTab = null;
+      panelState.bodyTab = null;
       next.refs = refsTo(next.path);
     }
     render(wasCurrent && next.scroll === null);
@@ -400,10 +408,11 @@
 
   function wantCard(link) {
     // No card for the reference that the panel shows.
-    return !(desk.panel && link.classList.contains('fv-active'));
+    return !(panelState.panel && link.classList.contains('fv-active'));
   }
 
   function hoverIn(link) {
+    if (returningFocus) return;
     clearTimeout(card.hideTimer);
     if (!wantCard(link) || (card.node && card.link === link)) return;
     clearTimeout(card.showTimer);
@@ -461,7 +470,7 @@
   // Below the link, or above it when there is no room. Never over the panel.
   function place(node, link) {
     const box = link.getBoundingClientRect();
-    const right = desk.panel ? desk.panel.getBoundingClientRect().left - 12 : window.innerWidth - 12;
+    const right = panelState.panel ? panelState.panel.getBoundingClientRect().left - 12 : window.innerWidth - 12;
     const width = Math.max(0, Math.min(node.offsetWidth, right - 12));
     node.style.width = width + 'px';
     const left = Math.max(12, Math.min(box.left, right - width));
@@ -479,8 +488,8 @@
     if (target.closest && target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
     if (event.key === 'Escape') {
       if (card.node || card.link) hideCard();
-      else if (desk.panel) close();
-    } else if ((event.key === '[' || event.key === ']') && desk.panel
+      else if (panelState.panel) close();
+    } else if ((event.key === '[' || event.key === ']') && panelState.panel
         && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       step(event.key === ']' ? 1 : -1);

@@ -1,7 +1,7 @@
 // Headless check of the file viewer rules under gjs, node, deno, or bun (no DOM).
 // Usage: <runtime> review-page/tests/files-check.js <assets dir>
 // (gjs: `gjs files-check.js ...`; node: `node files-check.js ...`; deno: `deno run -A files-check.js ...`)
-// It loads files.js and checks the reference parsing, the short names, the card lines, the tabs,
+// It loads logic.js and files.js, and checks the reference parsing, the short names, the card lines, the tabs,
 // the reference stepper, the languages, and the split of highlighted HTML into lines.
 const decoder = new TextDecoder('utf-8');
 let ARGS, read, print, exit;
@@ -27,6 +27,7 @@ if (typeof imports !== 'undefined' && imports.gi) { // gjs
 const assets = ARGS[0];
 
 globalThis.window = globalThis;
+(0, eval)(read(assets + '/logic.js'));
 (0, eval)(read(assets + '/files.js'));
 const F = globalThis.ReviewFiles;
 let failures = 0;
@@ -40,6 +41,7 @@ const TRACKED = [
   'review-page/scripts/review-page.py',
   'review-page/README.md',
   'work-plan/README.md',
+  'README.md',
   'Makefile',
 ];
 const tracked = F.create(TRACKED);
@@ -62,11 +64,17 @@ for (const text of ['review-page/assets/nothing.js', '../review-page/assets/page
 // 3. A short name is a reference only when exactly one tracked file has it.
 expectEqual('unique short name', tracked.parse('review-page.py'), { path: 'review-page/scripts/review-page.py', start: null, end: null });
 expectEqual('unique short name with a line', tracked.parse('page.js:12'), { path: 'review-page/assets/page.js', start: 12, end: 12 });
+// README.md is a short name: a top-level README.md does not make it a link, since three tracked
+// files have that name.
 expectEqual('repeated short name', tracked.parse('README.md'), null);
 expectEqual('repeated short name with a line', tracked.parse('README.md:4'), null);
+expectEqual('the full path of a repeated name', tracked.parse('work-plan/README.md:2'), { path: 'work-plan/README.md', start: 2, end: 2 });
+expectEqual('a unique top-level name', F.create(['README.md', 'a/b.md']).parse('README.md'), { path: 'README.md', start: null, end: null });
 expectEqual('a partial path is not a short name', tracked.parse('assets/page.js'), null);
 expectEqual('has', [tracked.has('Makefile'), tracked.has('page.js')], [true, false]);
 expectEqual('empty list', F.create([]).parse('Makefile'), null);
+expectEqual('split path', [F.splitPath('a/b/c.js'), F.splitPath('Makefile')],
+  [{ dir: 'a/b/', name: 'c.js' }, { dir: '', name: 'Makefile' }]);
 
 // 4. The card: the target with 3 lines around, a range of at most 10 lines then the rest named,
 // and the first 10 lines without a line.

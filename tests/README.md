@@ -188,15 +188,16 @@ The tests start the real server on a free port. They cover these cases:
   reply text is the expected one;
 - the file viewer on a temporary Git repository: the `files` list, a tracked file, a path with a
   line (404), and the same 404 for an ignored `.env`, `../x`, an absolute path, a tracked symlink out
-  of the root, a binary file, a file over 1 MB, and a directory; 403 without the token; an empty
+  of the root, a tracked symlink to `.env` or to `.git/config`, a binary file, a file over 1 MB, a
+  directory, and a FIFO; 403 without the token; an empty
   list and no file without `--root`; and exit 7 for a `--root` outside a work tree.
 
 The tests also check that the
 server sends each script, style, and font that the page loads, with its type, that the CSP allows
 fonts only from the server, and that other paths get 404. One test runs
 `render-check.js` with `gjs`, `node`, `bun`, or `deno`, two use the output of one run of
-`comments-check.js`, and one runs `files-check.js`. They are skipped only when none is installed. The render check checks that
-the renderer shows raw HTML as text.
+`comments-check.js`, and one runs `files-check.js`. They are skipped only when none is installed.
+The render check checks that the renderer shows raw HTML as text.
 
 ## Render check of real files
 
@@ -240,8 +241,9 @@ node review-page/tests/comments-check.js review-page/assets
 
 ## Check of the file rules
 
-`files-check.js` loads `files.js` in the same runtimes, with no DOM. It checks the references
-(`path`, `path:N`, `path:N-M`, and text that is no reference), the short names (unique and repeated),
+`files-check.js` loads `logic.js` and `files.js` in the same runtimes, with no DOM. It checks the
+references (`path`, `path:N`, `path:N-M`, and text that is no reference), the short names (unique,
+repeated, and repeated with one file at the top level),
 the lines of the hover card, the tabs (at most 6, the scroll of each), the reference stepper, the
 language of each extension (only languages that `code.js` registers), and the split of highlighted
 HTML into lines.

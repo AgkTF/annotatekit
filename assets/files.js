@@ -1,5 +1,6 @@
 /* Review page: the rules of the file viewer. It needs no DOM, so tests/files-check.js runs it
-   headless. viewer.js is the view. The layers are in review-page/DESIGN.md. */
+   headless. It uses ReviewLogic (logic.js) to escape text. viewer.js is the view. The layers are
+   in review-page/DESIGN.md. */
 (function (root) {
   'use strict';
 
@@ -21,21 +22,27 @@
   // A reference: a path, then an optional `:N` or `:N-M`. A path has no space, colon, or backtick.
   const REFERENCE = /^([^\s:`]+)(?::([1-9]\d{0,6})(?:-([1-9]\d{0,6}))?)?$/;
 
+  // A path in its directory part, with the final slash, and its file name.
+  function splitPath(path) {
+    const slash = path.lastIndexOf('/');
+    return { dir: path.slice(0, slash + 1), name: path.slice(slash + 1) };
+  }
+
   // The tracked files of one review. `parse(text)` turns the text of a code span into
   // { path, start, end }, or null when it names no tracked file. `start` and `end` are null for a
-  // reference without a line. A name without a slash also matches the one tracked file with
-  // that name, when exactly one has it.
+  // reference without a line. A name with a slash must be a tracked path. A name without a slash
+  // is a short name: it matches only when exactly one tracked file has that name, also when one
+  // of them is at the top level.
   function create(tracked) {
     const paths = new Set(tracked);
     const byName = new Map();
     tracked.forEach((path) => {
-      const name = path.slice(path.lastIndexOf('/') + 1);
+      const { name } = splitPath(path);
       byName.set(name, byName.has(name) ? null : path);
     });
 
     function resolve(name) {
-      if (paths.has(name)) return name;
-      if (name.includes('/')) return null;
+      if (name.includes('/')) return paths.has(name) ? name : null;
       return byName.get(name) || null;
     }
 
@@ -50,7 +57,7 @@
       return { path, start, end };
     }
 
-    return { has: (path) => paths.has(path), parse, size: paths.size };
+    return { has: (path) => paths.has(path), parse };
   }
 
   // The lines of the hover card for a file of `total` lines. A target line shows with AROUND lines
@@ -72,9 +79,11 @@
     return { from, to: Math.min(total, end + AROUND), hit: { start, end }, gap: null };
   }
 
-  // The open files of the panel, at most MAX_TABS. A tab keeps its scroll position. Opening one
-  // more drops the oldest tab other than the current one.
-  function createTabs(max = MAX_TABS) {
+  // The open files of the panel, at most MAX_TABS. A tab is { path, scroll }: `scroll` is its
+  // scroll position, or null before the first save. The view may add its own fields to a tab
+  // (viewer.js adds `refs`, `cur`, and `data`); this model reads only `path` and `scroll`.
+  // Opening one more tab drops the oldest tab other than the current one.
+  function createTabs() {
     const tabs = [];
     let current = null;
 
@@ -83,7 +92,7 @@
       if (!tab) {
         tab = { path, scroll: null };
         tabs.push(tab);
-        if (tabs.length > max) tabs.splice(tabs.findIndex((t) => t !== tab), 1);
+        if (tabs.length > MAX_TABS) tabs.splice(tabs.findIndex((t) => t !== tab), 1);
       }
       current = tab;
       return tab;
@@ -112,7 +121,7 @@
 
   // The reference stepper over the references to one file that have a line, in line order.
   // `refs` are { start, end } in document order; `index` is the current one in `refs`, or -1.
-  // `order(refs)` gives the indexes of the stepper; `step` gives the next index in `refs`.
+  // `stepOrder(refs)` gives the indexes of the stepper; `step` gives the next index in `refs`.
   function stepOrder(refs) {
     return refs.map((ref, index) => index).filter((index) => refs[index].start)
       .sort((a, b) => refs[a].start - refs[b].start || refs[a].end - refs[b].end || a - b);
@@ -135,13 +144,9 @@
   }
 
   function language(path) {
-    const name = path.slice(path.lastIndexOf('/') + 1);
+    const { name } = splitPath(path);
     const dot = name.lastIndexOf('.');
     return (dot > 0 && LANGUAGES[name.slice(dot + 1).toLowerCase()]) || 'plaintext';
-  }
-
-  function escapeHtml(text) {
-    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
   // Split highlighted HTML into lines. A span that is open at a line end closes there and opens
@@ -180,11 +185,11 @@
     if (hljs && lang !== 'plaintext' && hljs.getLanguage(lang)) {
       return splitHtml(hljs.highlight(source, { language: lang, ignoreIllegals: true }).value);
     }
-    return escapeHtml(source).split('\n');
+    return root.ReviewLogic.esc(source).split('\n');
   }
 
   root.ReviewFiles = {
-    create, cardLines, createTabs, step, stepOrder, stepLabel, language, splitHtml, highlightLines,
-    MAX_TABS,
+    create, splitPath, cardLines, createTabs, step, stepOrder, stepLabel, language, splitHtml,
+    highlightLines, MAX_TABS,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

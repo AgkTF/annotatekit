@@ -18,9 +18,19 @@ before a change to `assets/*.js` or `scripts/review-page.py`.
 | View | `assets/page.js` | Page building, decoration, note cards, anchors from the DOM, selection, outline, theme, fetch | Yes | Scenarios in `tests/README.md` |
 
 The rule: a layer uses only the layers above it in the table. `comments.js` never reads the DOM,
-and `page.js` never decides a rule of the reply. `files.js` never reads the DOM. `viewer.js` reads
-the markup that `page.js` builds (`.lane`, `.section-title`, `.section-head`), and `page.js` calls
-`ReviewViewer.attach` after it builds the sections.
+and `page.js` never decides a rule of the reply. `files.js` never reads the DOM; it uses
+`ReviewLogic.esc` to escape text. `viewer.js` reads the markup that `page.html` and `page.js` build,
+and `page.js` calls `ReviewViewer.attach` after it builds the sections. The markup that `viewer.js`
+reads:
+
+- `#doc`, `#sections`, and `.layout`: the links, the reading column, and the page slide;
+- `.section`, `.section-head`, and `.section-title`: the reading column edge and the note of a
+  reference outside a lane;
+- `.lane`, `.lane-name`, `.lane-rank`, and its `tone-*` class: the note and the ruler color of a
+  reference in a lane;
+- `.abtn` and `.chip`: left out of the item text of a note.
+
+A change to these names in `page.js` or `page.css` also changes `viewer.js`.
 
 ## What was mixed, and why it moves
 
