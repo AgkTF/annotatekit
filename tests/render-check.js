@@ -93,7 +93,7 @@ expectEqual('anchor clip', logic.anchorText('x'.repeat(250)), 'x'.repeat(200) + 
 expectEqual('anchor 200', logic.anchorText('x'.repeat(200)), 'x'.repeat(200));
 expectEqual('anchor code points', Array.from(logic.anchorText('😀'.repeat(201))).length, 201);
 
-// Source lines of list items and table rows.
+// Source lines of list items, table rows, paragraphs, code blocks, sub-headings, and blockquotes.
 const linesOf = (source) => {
   const parts = logic.splitDocument(marked, source);
   return logic.sourceLines(marked, source, parts.tokens).map((e) => e.kind + ' ' + e.line);
@@ -105,18 +105,50 @@ const sample = [
   '```', '- not an item', '| not | a row |', '```', '- last', '', // 30-35
 ].join('\n');
 expectEqual('source lines', linesOf(sample), [
-  'item 5', 'item 6', 'item 7', 'item 8', 'item 10', 'item 12', 'item 14', 'row 18', 'row 19',
-  'item 21', 'item 22', 'item 24', 'row 28', 'item 34',
+  'item 5', 'item 6', 'item 7', 'item 8', 'item 10', 'item 12', 'paragraph 12', 'item 14', 'paragraph 14',
+  'row 18', 'row 19', 'blockquote 21', 'item 21', 'item 22', 'item 24', 'paragraph 24', 'row 28', 'code 30', 'item 34',
 ]);
 // A wrong line is worse than no line: a dedented paragraph must not move the search back.
 expectEqual('source lines probe 1', linesOf('- Step one\n  Use the `- x` flag.\n  - x\n'), ['item 1', 'item 3']);
 expectEqual('source lines probe 2', linesOf('- p\n  text line one\n  run a - q here\n  - q\n    - r\n'), ['item 1', 'item 4', 'item 5']);
-expectEqual('source lines task and wide items', linesOf('- [ ] task\n- [x] done\n  more\n\n1.  wide\n    next\n\n    para\n'), ['item 1', 'item 2', 'item 5']);
-expectEqual('source lines text later in the file', linesOf('- a\n  b\n  - c\n\na\nb\n\n- c\n'), ['item 1', 'item 3', 'item 8']);
+expectEqual('source lines task and wide items', linesOf('- [ ] task\n- [x] done\n  more\n\n1.  wide\n    next\n\n    para\n'), ['item 1', 'item 2', 'item 5', 'paragraph 5', 'paragraph 8']);
+expectEqual('source lines text later in the file', linesOf('- a\n  b\n  - c\n\na\nb\n\n- c\n'), ['item 1', 'item 3', 'paragraph 5', 'item 8']);
 // An empty nested item: the search for its marker must not find the marker of the outer item.
 expectEqual('source lines empty nested item', linesOf('* *\n| h | i |\n|---|---|\n| a | r |\n| s | t |\n'), ['item 1', 'item 1', 'row 4', 'row 5']);
 expectEqual('source lines empty nested item, later items', linesOf('- -\n- b\n  - c\n'), ['item 1', 'item 1', 'item 2', 'item 3']);
 expectEqual('source lines CRLF', linesOf('## A\r\n\r\n- a\r\n- b\r\n\r\n| x |\r\n| - |\r\n| y |\r\n'), ['item 3', 'item 4', 'row 8']);
+// Blocks: a paragraph, fenced and indented code, sub-headings, and blockquotes, also nested.
+const blocks = [
+  '# T', '', 'Intro text.', '', '## A', '', 'First paragraph', 'on two lines.', '', // 1-9
+  '### Sub', '', '#### Deeper ####', '', '```js', 'const x = 1;', '', 'run(x);', '```', '', // 10-19
+  '    indented code', '    more', '', '> Quoted text', '> more', '>', '> > Inner quote', '', // 20-27
+  '> ```', '> code in a quote', '> ```', '', '- loose item', '', '  Item paragraph.', '', // 28-35
+  '  ```sh', '  make test', '  ```', '', '  > Quote in an item', '', '~~~', 'tilde fence', '~~~', '', // 36-45
+  '> ### Heading in a quote', '', '###### Six', '', 'Last paragraph.', '', // 46-51
+].join('\n');
+expectEqual('source lines of blocks', linesOf(blocks), [
+  'paragraph 3', 'paragraph 7', 'heading 10', 'heading 12', 'code 14', 'code 20', 'blockquote 23', 'paragraph 23',
+  'blockquote 26', 'paragraph 26', 'blockquote 28', 'code 28', 'item 32', 'paragraph 32', 'paragraph 34', 'code 36',
+  'blockquote 40', 'paragraph 40', 'code 42', 'blockquote 46', 'heading 46', 'heading 48', 'paragraph 50',
+]);
+const blockParts = logic.splitDocument(marked, blocks);
+logic.sourceLines(marked, blocks, blockParts.tokens);
+const blockHtml = logic.renderTokens(marked, blockParts.sections[0].tokens);
+for (const tag of ['<p data-line="7">First', '<h3 data-line="10">Sub', '<h4 data-line="12">Deeper', '<h6 data-line="48">Six',
+  '<pre data-line="14" data-code-line="15"><code class="language-js">', '<pre data-line="20" data-code-line="20"><code>indented',
+  '<blockquote data-line="23">', '<pre data-line="28" data-code-line="29">', '<pre data-line="36" data-code-line="37">',
+  '<pre data-line="42" data-code-line="43">', '<blockquote data-line="40">']) {
+  if (!blockHtml.includes(tag)) fail('block without its data-line: ' + tag + '\n' + blockHtml);
+}
+// A "## " or "# " heading gets no line: it is a section heading or the title.
+if (/<h[12] data-line/.test(logic.renderTokens(marked, blockParts.tokens))) fail('a # or ## heading has a data-line');
+// A block whose line is not found gets no line, and the blocks after it at the same level get
+// none either. Here the tokens come from text that is not in the source.
+const lost = 'Same start.\n\nChanged text.\n\n### After\n\n```\ncode\n```\n';
+const lostTokens = marked.lexer('Same start.\n\nOther text.\n\n### After\n\n```\ncode\n```\n');
+expectEqual('source lines of a block not found', logic.sourceLines(marked, lost, lostTokens).map((e) => e.kind + ' ' + e.line), ['paragraph 1']);
+const lostHtml = marked.parser(lostTokens);
+if ((lostHtml.match(/data-line/g) || []).length !== 1) fail('a block whose line is not found has a data-line: ' + lostHtml);
 const itemSource = '## A\n\n- a\n  - b\n';
 const itemParts = logic.splitDocument(marked, itemSource);
 logic.sourceLines(marked, itemSource, itemParts.tokens);
@@ -125,34 +157,51 @@ if (!/<li data-line="3">a/.test(itemHtml) || !/<li data-line="4">b/.test(itemHtm
 const tableHtml = logic.renderTokens(marked, logic.splitDocument(marked, '| x |\n| - |\n| y |\n').intro);
 if (!/<div class="table-wrap">/.test(tableHtml)) fail('table without source lines changed: ' + tableHtml);
 
-// Each entry of sourceLines points at the source line of its item or row.
+// Each entry of sourceLines points at the source line of its item, row, or block. The line of a
+// block holds its first text line. Each line of code is on its line in the file, counted from the
+// data-code-line that the renderer writes.
+const BLOCK_KINDS = ['paragraph', 'code', 'heading', 'blockquote'];
 function checkSourceLines(path, source, tokens) {
   const lines = source.replace(/\r\n|\r/g, '\n').split('\n');
   const entries = logic.sourceLines(marked, source, tokens);
-  let items = 0;
-  let rows = 0;
+  const want = { item: 0, row: 0, paragraph: 0, code: 0, heading: 0, blockquote: 0 };
   const walk = (list) => {
     for (const token of list) {
-      if (token.type === 'list') token.items.forEach((item) => { items += 1; walk(item.tokens); });
-      else if (token.type === 'table') rows += token.rows.length;
-      else if (token.type === 'blockquote') walk(token.tokens);
+      if (token.type === 'list') token.items.forEach((item) => { want.item += 1; walk(item.tokens); });
+      else if (token.type === 'table') want.row += token.rows.length;
+      else if (BLOCK_KINDS.includes(token.type) && !(token.type === 'heading' && token.depth < 3)) want[token.type] += 1;
+      if (token.type === 'blockquote') walk(token.tokens);
     }
   };
   walk(tokens);
-  const got = { item: 0, row: 0 };
+  const got = { item: 0, row: 0, paragraph: 0, code: 0, heading: 0, blockquote: 0 };
   let bad = 0;
+  const wrong = (entry, line) => { bad += 1; if (bad <= 3) fail(path + ': ' + entry.kind + ' at line ' + entry.line + ' does not match: ' + JSON.stringify(line)); };
   for (const entry of entries) {
     got[entry.kind] += 1;
     const line = lines[entry.line - 1] || '';
-    const ok = entry.kind === 'item'
-      ? /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(line) && line.includes(entry.token.text.split('\n')[0].trim().slice(0, 30))
-      : /\|/.test(line) && entry.token.every((cell) => line.replace(/\\\|/g, '|').includes(cell.text.trim().slice(0, 30)));
-    if (!ok) { bad += 1; if (bad <= 3) fail(path + ': ' + entry.kind + ' at line ' + entry.line + ' does not match: ' + JSON.stringify(line)); }
+    let ok;
+    if (entry.kind === 'item') {
+      ok = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(line) && line.includes(entry.token.text.split('\n')[0].trim().slice(0, 30));
+    } else if (entry.kind === 'row') {
+      ok = /\|/.test(line) && entry.token.every((cell) => line.replace(/\\\|/g, '|').includes(cell.text.trim().slice(0, 30)));
+    } else {
+      const first = String(entry.token.raw).split('\n').map((text) => text.trim()).find(Boolean) || '';
+      ok = line.includes(first.slice(0, 30));
+    }
+    if (ok && entry.kind === 'code') {
+      const match = marked.parser([entry.token]).match(/data-code-line="(\d+)"/);
+      const start = match ? Number(match[1]) : 0;
+      ok = start > 0 && entry.token.text.split('\n').every((text, k) => (lines[start - 1 + k] || '').includes(text.trim()));
+    }
+    if (!ok) wrong(entry, line);
   }
-  if (got.item !== items || got.row !== rows) fail(path + ': ' + got.item + '/' + items + ' items and ' + got.row + '/' + rows + ' rows have a line');
-  return got.item + ' items, ' + got.row + ' rows' + (bad ? ', ' + bad + ' wrong' : '');
+  const counts = Object.keys(want).map((kind) => got[kind] + '/' + want[kind] + ' ' + kind);
+  if (Object.keys(want).some((kind) => got[kind] !== want[kind])) fail(path + ': ' + counts.join(', ') + ' have a line');
+  return Object.keys(want).map((kind) => got[kind] + ' ' + kind).join(', ') + (bad ? ', ' + bad + ' wrong' : '');
 }
 checkSourceLines('sample', sample, logic.splitDocument(marked, sample).tokens);
+checkSourceLines('blocks', blocks, logic.splitDocument(marked, blocks).tokens);
 
 const demo = logic.renderTokens(marked, logic.splitDocument(marked, '## S\n\n<script>alert(1)</script>\n\nx <img src=x onerror=alert(1)>\n').sections[0].tokens);
 if (!demo.includes('&lt;script&gt;alert(1)&lt;/script&gt;') || !demo.includes('&lt;img src=x onerror=alert(1)&gt;')) fail('raw HTML is not shown as text: ' + demo);
@@ -181,9 +230,12 @@ for (const path of files) {
     const tables = (source.match(/^\|.*\|\s*$\n^\|[ :|-]+\|\s*$/gm) || []).length;
     const rendered = (html.match(/<table>/g) || []).length;
     if (tables !== rendered) { ok = false; fail(path + ': ' + tables + ' tables in the file, ' + rendered + ' rendered'); }
-    const fences = (source.match(/^ {0,3}(```|~~~)/gm) || []).length / 2;
-    const pres = (html.match(/<pre>/g) || []).length;
-    if (Math.floor(fences) !== pres) { ok = false; fail(path + ': ' + Math.floor(fences) + ' code blocks in the file, ' + pres + ' rendered'); }
+    // Fenced blocks from the file text, and indented blocks from the tokens.
+    let indented = 0;
+    marked.walkTokens(parts.tokens, (token) => { if (token.type === 'code' && token.codeBlockStyle === 'indented') indented += 1; });
+    const fences = Math.floor((source.match(/^ {0,3}(```|~~~)/gm) || []).length / 2) + indented;
+    const pres = (html.match(/<pre[ >]/g) || []).length;
+    if (fences !== pres) { ok = false; fail(path + ': ' + fences + ' code blocks in the file, ' + pres + ' rendered'); }
     // Semantic components: the kind, the metadata, the risk tier, the focus lanes, the results.
     const intro = logic.readIntro(parts.intro);
     const kind = logic.docKind(intro.h1);

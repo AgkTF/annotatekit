@@ -57,7 +57,7 @@
       const language = ((code.className.match(/language-([\w+#.-]+)/) || [])[1] || 'text').toLowerCase();
       const wrap = el('div', 'codeblock');
       const head = el('div', 'code-head');
-      head.append(el('span', '', language));
+      head.append(el('span', 'code-lang', language));
       pre.replaceWith(wrap);
       wrap.append(head, pre);
       highlight(code, language);
@@ -119,6 +119,11 @@
 
   function decorate(scope) {
     decorateCode(scope);
+    decorateText(scope);
+  }
+
+  // Decoration that changes the text of items and rows. decorateAnchors() runs before it.
+  function decorateText(scope) {
     decorateChips(scope);
     decorateResults(scope);
     decorateTables(scope);
@@ -293,25 +298,39 @@
       openNote(existing || addComment(box, null, { opener: button }));
     });
     boxes.push(box);
+    decorateCode(body);
     decorateAnchors(box);
-    decorate(body);
+    decorateText(body);
     return { section, item };
   }
 
   /* ----- Comments: one list for each section. A comment has an optional anchor. ----- */
 
   let commentSeq = 0;
-  const KIND_LABELS = { quote: 'Quote', item: 'Item', row: 'Row' };
+  const KIND_LABELS = {
+    quote: 'Quote', item: 'Item', row: 'Row', paragraph: 'Paragraph', code: 'Code', heading: 'Heading', blockquote: 'Blockquote',
+  };
+  const KIND_NAMES = {
+    item: 'the item', row: 'the row', paragraph: 'the paragraph', code: 'the code block', heading: 'the heading', blockquote: 'the blockquote',
+  };
 
   function elementOf(node) {
     return node && (node.nodeType === 1 ? node : node.parentElement);
   }
 
-  // The text of a list item without its nested lists, code, and tables.
-  function itemText(item) {
-    const copy = item.cloneNode(true);
-    copy.querySelectorAll('ul, ol, pre, table, .abtn').forEach((node) => node.remove());
+  // The text of a list item, a paragraph, a heading, or a blockquote, without its nested lists,
+  // code blocks, and tables: each of them has its own button.
+  function blockText(block) {
+    const copy = block.cloneNode(true);
+    copy.querySelectorAll('ul, ol, .codeblock, pre, table, .abtn').forEach((node) => node.remove());
     return logic.anchorText(copy.textContent);
+  }
+
+  // A paragraph, a heading, or a blockquote gets a button only at the top level of a section or a
+  // lane. In a list item or a blockquote, the button of the item or the blockquote covers it.
+  function isTopLevel(block, box) {
+    const parent = block.parentElement;
+    return parent === box.body || parent.classList.contains('lane-body');
   }
 
   function anchorButton(label) {
@@ -323,12 +342,25 @@
     return button;
   }
 
-  // Each list item and table row with a source line gets a comment button. This runs before
-  // decorate(), so the text of a row is the text of the file, not the decorated result labels.
+  // Each list item, table row, code block, and top-level paragraph, sub-heading, and blockquote
+  // with a source line gets a comment button. This runs after decorateCode(), so a code block
+  // has its head, and before decorateText(), so the text of a row is the text of the file, not
+  // the decorated result labels.
   function decorateAnchors(box) {
     const targets = [];
     box.body.querySelectorAll('li[data-line]').forEach((item) => {
-      targets.push({ kind: 'item', node: item, place: item, text: itemText(item), line: Number(item.dataset.line) });
+      targets.push({ kind: 'item', node: item, place: item, text: blockText(item), line: Number(item.dataset.line) });
+    });
+    box.body.querySelectorAll('p[data-line], h3[data-line], h4[data-line], h5[data-line], h6[data-line], blockquote[data-line]')
+      .forEach((block) => {
+        if (!isTopLevel(block, box)) return;
+        const kind = block.tagName === 'P' ? 'paragraph' : block.tagName === 'BLOCKQUOTE' ? 'blockquote' : 'heading';
+        block.classList.add('anchor-block');
+        targets.push({ kind, node: block, place: block, text: blockText(block), line: Number(block.dataset.line) });
+      });
+    box.body.querySelectorAll('.codeblock > pre[data-line]').forEach((pre) => {
+      const wrap = pre.parentElement;
+      targets.push({ kind: 'code', node: wrap, place: wrap.querySelector('.code-head'), text: logic.anchorText(pre.textContent), line: Number(pre.dataset.line) });
     });
     box.body.querySelectorAll('.table-wrap[data-line]').forEach((wrap) => {
       const start = Number(wrap.dataset.line);
@@ -345,7 +377,7 @@
     });
     for (const target of targets) {
       if (!target.text) continue;
-      const button = anchorButton('Comment on ' + (target.kind === 'item' ? 'the item' : 'the row')
+      const button = anchorButton('Comment on ' + KIND_NAMES[target.kind]
         + ' at line ' + target.line + ': ' + target.text.slice(0, 60));
       target.place.append(button);
       button.addEventListener('click', (event) => {
@@ -519,7 +551,21 @@
     return logic.anchorText(copy.textContent);
   }
 
-  // The selection, when it is inside one section body and outside a code block. Else null.
+  // The 1-based source line where the selected code starts: the line of the first code line,
+  // and one more for each line break before the first selected character that is not space.
+  // null when the code block has no line.
+  function codeLine(pre, range) {
+    const first = Number(pre.dataset.codeLine);
+    if (!first) return null;
+    const before = document.createRange();
+    before.setStart(pre, 0);
+    before.setEnd(range.startContainer, range.startOffset);
+    const lead = range.toString().match(/^\s*/)[0];
+    return first + (before.toString() + lead).split('\n').length - 1;
+  }
+
+  // The selection, when it is inside one section body, and either outside code blocks or inside
+  // one code block. Else null. A selection inside a code block carries its start line.
   function selectionTarget() {
     const selection = root.getSelection && root.getSelection();
     if (isSent() || !selection || !selection.rangeCount || selection.isCollapsed) return null;
@@ -537,10 +583,22 @@
       range.setEnd(body, body.childNodes.length);
       end = body;
     }
-    if (start.closest('.codeblock, pre') || end.closest('.codeblock, pre')) return null;
+    let line = null;
+    const pre = start.closest('pre');
+    if (pre && !pre.contains(end)) {
+      // A triple click in code ends the range after the block. Stop it at the end of the code.
+      const after = document.createRange();
+      after.setStart(pre, pre.childNodes.length);
+      after.setEnd(range.endContainer, range.endOffset);
+      if (after.toString().trim()) return null;
+      range.setEnd(pre, pre.childNodes.length);
+      end = pre;
+    }
+    if (pre) line = codeLine(pre, range);
+    else if (start.closest('.codeblock') || end.closest('.codeblock')) return null;
     const text = quoteText(range);
     const box = boxes.find((candidate) => candidate.body === body);
-    return text && box ? { box, range, text } : null;
+    return text && box ? { box, range, text, line } : null;
   }
 
   function hideSelectButton() {
@@ -577,7 +635,9 @@
       hideSelectButton();
       if (!target) return;
       root.getSelection().removeAllRanges();
-      openNote(addComment(target.box, { kind: 'quote', text: target.text }, { range: target.range }));
+      const anchor = { kind: 'quote', text: target.text };
+      if (target.line) anchor.line = target.line;
+      openNote(addComment(target.box, anchor, { range: target.range }));
     });
     document.addEventListener('pointerdown', (event) => {
       if (selectButton.contains(event.target)) return;

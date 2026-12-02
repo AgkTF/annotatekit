@@ -62,15 +62,17 @@ waits for the user.
 Run the same request with `review-page` not linked. Pass when the agent gives the file path and
 asks for the reply in chat.
 
-## 9. Comments on selected text, a list item, and a table row
+## 9. Comments on selected text and on blocks
 
-Open a plan with a section that has a paragraph, a list, a table with a `\|` in a cell, and a code
-block, and a second section with a code block between two paragraphs. Set
-`BROWSER=true` and open the printed URL in a browser tool such as Playwright, at 1440 px and at
-820 px. Pass when:
+Open a plan with a section that has a paragraph, a list, a table with a `\|` in a cell, a code
+block, a `###` sub-heading, and a blockquote of two paragraphs, and a second section with a code
+block between two paragraphs, a loose list item with a second paragraph and a code block, a `####`
+heading, and an indented code block. Set `BROWSER=true` and open the printed URL in a browser tool
+such as Playwright, at 1440 px and at 820 px. Pass when:
 
 1. selected text in the paragraph shows a **Comment** button below it; selected text across two
-   sections, or inside the code block, shows no button;
+   sections, from a code block into the next paragraph, from a paragraph into a code block, or
+   across two code blocks shows no button;
 2. the button opens a card with a `Quote` badge and the selected text, and the page highlights the
    selected text; selected text across the code block of the second section has no language
    label in its quote;
@@ -78,15 +80,29 @@ block, and a second section with a code block between two paragraphs. Set
    or `Row · line N` and the text, and the page highlights the item or the row; the button of an
    item that has a comment opens the same card again; the row text shows a pipe in a cell as
    `\|`; after **Remove**, the button of the row is not marked;
-4. three comments in one section show three cards, in document order, in the margin at 1440 px and
+4. pointing to a top-level paragraph, a `###` or `####` heading, or a blockquote shows its button
+   at its right side, inside the window; each code block, also the one in the list item, shows its
+   button in its head, next to the language label; the card shows `Paragraph`, `Heading`,
+   `Blockquote`, or `Code`, with `· line N`, and the text; the code text is the code on one line;
+5. a paragraph in a list item or in a blockquote, and the risk tier callout, show no button of
+   their own; pointing to the second paragraph of the loose item shows the item button; the text
+   of the item leaves out its code block;
+6. selected text inside one code block shows the **Comment** button; the card shows
+   `Quote · line N`, and N is the line in the file of the first selected character that is not
+   space; this holds for fenced and indented code;
+7. each button sits on a block with a `data-line`: a block whose line the page cannot find has no
+   button (`render-check.js` makes such a block);
+8. three comments in one section show three cards, in document order, in the margin at 1440 px and
    below the section at 820 px; the outline entry of the section shows 3;
-5. the highlights and the cards are readable in a light theme and in a dark theme, with no
+9. the highlights and the cards are readable in a light theme and in a dark theme, with no
    sideways scroll;
-6. after **Request changes**, the reply has, in document order:
-   `Section "H", quote "<text>": c`, `Section "H", item "<text>" (line N): c`, and
-   `Section "H", row "<cell> | <cell>" (line N): c`, and each N is the line of the item or the row
-   in the file;
-7. the cards are read-only after the submit, the browser console shows no error, and the page sends
+10. after **Request changes**, the reply has, in document order:
+    `Section "H", quote "<text>": c`, `Section "H", item "<text>" (line N): c`,
+    `Section "H", row "<cell> | <cell>" (line N): c`, and for the blocks
+    `paragraph`, `code`, `heading`, `blockquote` `"<text>" (line N): c`, and
+    `quote "<code>" (line N): c`; each N is the line of the block, or of the selected code, in
+    the file;
+11. the cards are read-only after the submit, the browser console shows no error, and the page sends
    no request outside `127.0.0.1`.
 
 ## 10. A slow submit and a failed submit
@@ -125,9 +141,9 @@ The tests start the real server on a free port. They cover these cases:
 
 - raw HTML in the file, and the CSP header;
 - the reply format for each decision, and Request changes without a comment;
-- the anchor of a comment (quote, item, row) in the reply line, with and without a line, and an
-  escaped double quote; bad anchors (wrong kind, empty or too long text, bad line, not an object)
-  get 400;
+- the anchor of a comment (quote, item, row, paragraph, code, heading, blockquote) in the reply
+  line, with and without a line, a quote of code with its line, and an escaped double quote; bad
+  anchors (wrong kind, empty or too long text, bad line, not an object) get 400;
 - a missing or wrong token (403), and the `Host` and `Origin` checks;
 - bad bodies (invalid JSON, invalid UTF-8, deep nesting, wrong types), which get a 400 JSON answer;
 - the version that the submitting page showed, and the warning when the file changed;
@@ -151,10 +167,14 @@ that the number of tables and code blocks is the same in the file and in the ren
 checks the semantic components: the kind of document from the `#` heading, three or more metadata
 fields in a plan or packet, a risk tier letter in each **Risk tier** section, and one lane for each
 group in **Review focus**. It prints the counts for the header card of each file, and whether its
-`Warning` field is a real warning. It also checks `sourceLines`: each list item and each table row
-gets a line, and that line in the file holds the item or the row. Built-in samples cover nested
-lists, a list in a quote, a table in a list item, a code fence, CRLF line ends, task items, and
-paragraphs that hide a list marker in a continuation line. It also tests the helpers for status,
+`Warning` field is a real warning. It also checks `sourceLines`: each list item, table row,
+paragraph, code block, `###` to `######` heading, and blockquote gets a line, and that line in the
+file holds the item, the row, or the first text line of the block. Each line of a code block is on
+its line in the file, counted from the `data-code-line` that the renderer writes. Built-in samples
+cover nested lists, a list in a quote, a table in a list item, a code fence, CRLF line ends, task
+items, paragraphs that hide a list marker in a continuation line, fenced and indented code,
+blocks in a list item and in a blockquote, and a block whose line is not found, which gets no
+line. It also tests the helpers for status,
 result, chip, tier, revision count, and warning text, and that metadata values show raw HTML as text.
 
 ```text

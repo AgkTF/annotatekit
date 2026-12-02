@@ -16,6 +16,11 @@
     return /^(?:https?:|mailto:|#|[^:]*$)/i.test(String(href).trim());
   }
 
+  // The start tag of a block with its source line, from sourceLines(). No line, no change.
+  function withLine(html, tag, line) {
+    return line ? html.replace(new RegExp('^<' + tag + '>'), '<' + tag + ' data-line="' + line + '">') : html;
+  }
+
   // The renderer never passes raw HTML from the file to the page.
   function configure(marked) {
     marked.use({
@@ -38,8 +43,23 @@
           return '<div class="table-wrap"' + line + '>' + marked.Renderer.prototype.table.call(this, token) + '</div>';
         },
         listitem(item) {
-          const html = marked.Renderer.prototype.listitem.call(this, item);
-          return item.line ? html.replace(/^<li>/, '<li data-line="' + item.line + '">') : html;
+          return withLine(marked.Renderer.prototype.listitem.call(this, item), 'li', item.line);
+        },
+        paragraph(token) {
+          return withLine(marked.Renderer.prototype.paragraph.call(this, token), 'p', token.line);
+        },
+        heading(token) {
+          return withLine(marked.Renderer.prototype.heading.call(this, token), 'h' + token.depth, token.line);
+        },
+        blockquote(token) {
+          return withLine(marked.Renderer.prototype.blockquote.call(this, token), 'blockquote', token.line);
+        },
+        // A code block also gets the line of its first code line, for a quote of selected code.
+        code(token) {
+          const html = marked.Renderer.prototype.code.call(this, token);
+          if (!token.line) return html;
+          const first = token.line + (token.codeBlockStyle === 'indented' ? 0 : 1);
+          return html.replace(/^<pre>/, '<pre data-line="' + token.line + '" data-code-line="' + first + '">');
         },
       },
     });
@@ -63,7 +83,8 @@
     return { intro, sections, tokens: all, links: all.links || {} };
   }
 
-  // The 1-based source line of each list item and table row, in document order. It finds the
+  // The 1-based source line of each list item, table row, paragraph, code block, sub-heading
+  // (`###` to `######`), and blockquote, in document order. It finds the
   // `raw` text of each token in the source, line by line, from the end of the token before it.
   // A nested token has less indentation in its `raw` text than in the source, so each line is
   // found without its leading and trailing space. Only blank space and quote marks (`>`) can come
@@ -71,8 +92,11 @@
   // not found, that token, its children, and the tokens after it at the same level get no line:
   // no line is better than a wrong line. Each list item token gets `line`, and each table token
   // gets the line of its header row: body row k is on line + 2 + k, because a GFM table row is
-  // one line. Returns [{ kind: 'item' | 'row', line, token }], where token is the list item or
-  // the row of cells.
+  // one line. Each paragraph, code, heading, and blockquote token gets `line`, the line where it
+  // starts: for fenced code, the line of the opening fence. Returns [{ kind, line, token }], where
+  // kind is 'item', 'row', 'paragraph', 'code', 'heading', or 'blockquote', and token is the list
+  // item, the row of cells, or the block token.
+  const BLOCKS = new Set(['paragraph', 'code', 'heading', 'blockquote']);
   const GAP = /^[\s>]*$/;
   const MARKER_GAP = /^[\s>]*(?:[-*+]|\d{1,9}[.)])\s*$/;
   const MARKER = /^(?:[-*+]|\d{1,9}[.)])/;
@@ -129,8 +153,10 @@
         } else if (token.type === 'table') {
           token.line = lineOf(found.at);
           token.rows.forEach((row, k) => entries.push({ kind: 'row', line: token.line + 2 + k, token: row }));
-        } else if (token.type === 'blockquote') {
-          walk(token.tokens || [], found.at, null);
+        } else if (BLOCKS.has(token.type) && !(token.type === 'heading' && token.depth < 3)) {
+          token.line = lineOf(found.at);
+          entries.push({ kind: token.type, line: token.line, token });
+          if (token.type === 'blockquote') walk(token.tokens || [], found.at, null);
         }
         cursor = found.end;
       }
