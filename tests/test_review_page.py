@@ -491,6 +491,10 @@ class FileViewerTest(ServerCase):
         run = self.start(root=repo)
         (repo / "docs" / "note.md").unlink()
         self.assertEqual(self.file(run, "docs/note.md")[0], 404)
+        # A FIFO in place of a tracked file gets 404 at once, and does not hang the request.
+        (repo / "src" / "app.py").unlink()
+        os.mkfifo(repo / "src" / "app.py")
+        self.assertEqual(self.file(run, "src/app.py")[0], 404)
 
     def test_the_token_and_host_checks_stay(self):
         run = self.start(root=self.repo)

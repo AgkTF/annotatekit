@@ -255,8 +255,10 @@ class Review:
             return None
         if not real.is_relative_to(self.root):
             return None
+        # O_NONBLOCK: a FIFO put in place of a tracked file must not hang the request.
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         try:
-            descriptor = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            descriptor = os.open(real, flags)
         except OSError:
             return None
         try:
