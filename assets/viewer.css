@@ -1,0 +1,184 @@
+/* Review page: the file viewer. See viewer.js. */
+
+/* Links: accent text and a dotted underline. On hover, a tint and a solid underline. The link of
+   the open reference has a tint and an accent border. */
+#doc code.fv-link {
+  color: var(--accent-text);
+  text-decoration: underline dotted color-mix(in oklab, var(--accent) 55%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+#doc code.fv-link:hover { background: var(--accent-soft); border-color: var(--accent-border); text-decoration-style: solid; }
+#doc code.fv-link.fv-active { background: var(--accent-soft); border-color: var(--accent); text-decoration: none; }
+#doc code.fv-link:focus-visible { outline: none; box-shadow: var(--ring); }
+#doc code.fv-flash { animation: fv-flash 1.4s ease-out; }
+@keyframes fv-flash {
+  0%, 35% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--accent) 40%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+/* Code lines, in the panel and in the card */
+.fv-code { display: grid; min-width: max-content; padding: var(--sp-2) 0; font: 400 var(--text-sm) / 1.6 var(--font-mono); }
+.fv-line { display: grid; grid-template-columns: 4.5ch auto; column-gap: var(--sp-4); padding-right: var(--sp-6); }
+.fv-num { text-align: right; color: var(--faint); user-select: none; }
+.fv-src { white-space: pre; color: var(--text); }
+.fv-line.fv-hit { background: color-mix(in oklab, var(--accent) 14%, transparent); }
+.fv-line.fv-hit .fv-num { color: var(--accent-text); font-weight: 500; }
+.fv-gap { padding: var(--sp-1) var(--sp-4); color: var(--muted); font: 400 var(--text-xs) / 1.4 var(--font-sans); }
+.fv-missing { margin: 0; padding: var(--sp-4); color: var(--muted); font: 400 var(--text-sm) / 1.5 var(--font-sans); white-space: normal; }
+.fv-dir { color: var(--muted); }
+.fv-base { color: var(--text); font-weight: 500; }
+.fv-btn {
+  height: 1.5rem;
+  min-width: 1.5rem;
+  padding: 0;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font: 500 1rem / 1 var(--font-sans);
+  cursor: pointer;
+}
+.fv-btn:hover { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); }
+.fv-btn:focus-visible, .fv-tab:focus-visible, .fv-note-chip:focus-visible, .fv-mark:focus-visible { outline: none; box-shadow: var(--ring); }
+
+/* The page while the panel is open: it slides left (viewer.js sets the transform), the outline
+   slides out, and the comments fold under their sections. */
+.layout { transition: transform 0.22s ease; }
+body.fv-open { overflow-x: clip; }
+body.fv-open .doc { grid-template-columns: minmax(0, var(--measure)); }
+body.fv-open :is(.section, .reply, .doc > #sections) { grid-template-columns: minmax(0, 1fr); }
+body.fv-open .notes { grid-column: 1; position: relative; top: 0; margin: 0 0 var(--sp-6); padding: 0; max-height: none; overflow: visible; }
+body.fv-open .note::before { display: none; }
+body.fv-open .section-body > :is(.table-wrap, .codeblock) { max-width: 100%; }
+
+/* The panel: on the right, below the app bar */
+.fv-panel {
+  position: fixed;
+  top: var(--appbar-h);
+  right: 0;
+  bottom: 0;
+  z-index: 28;
+  width: min(46rem, 55vw);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  animation: fv-in 0.18s ease-out;
+}
+@keyframes fv-in { from { transform: translateX(24px); opacity: 0; } }
+
+/* Header: one row with the tabs, the stepper, and ×. The path is a small line under it. */
+.fv-head {
+  display: flex;
+  align-items: flex-end;
+  flex: none;
+  padding: var(--sp-1) var(--sp-2) 0;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-soft);
+}
+.fv-tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.fv-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex: none;
+  max-width: 12rem;
+  height: 1.75rem;
+  margin-bottom: -1px;
+  padding: 0 0.15rem 0 0.55rem;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  background: transparent;
+  color: var(--muted);
+  font: 400 var(--text-xs) / 1 var(--font-mono);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fv-tab-name { overflow: hidden; text-overflow: ellipsis; }
+.fv-tab:hover { color: var(--text); }
+.fv-tab.is-on { background: var(--surface); border-color: var(--border-soft); color: var(--text); font-weight: 500; }
+.fv-tab-x { display: inline-grid; place-items: center; width: 1.1rem; height: 1.1rem; flex: none; border-radius: var(--r-sm); opacity: 0; font-family: var(--font-sans); }
+.fv-tab:hover .fv-tab-x, .fv-tab.is-on .fv-tab-x { opacity: 0.55; }
+.fv-tab-x:hover { opacity: 1 !important; background: var(--sunken); }
+.fv-tools { display: flex; align-items: center; gap: var(--sp-1); flex: none; margin: 0 0 3px auto; padding-left: var(--sp-3); align-self: center; }
+.fv-step { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.fv-step-label { min-width: 2.6rem; text-align: center; font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--text-2); white-space: nowrap; }
+.fv-path { flex: none; padding: var(--sp-1) var(--sp-4); border-bottom: 1px solid var(--border-soft); font: 400 var(--text-xs) / 1.5 var(--font-mono); overflow-wrap: anywhere; }
+.fv-path .fv-base { font-weight: 400; color: var(--text-2); }
+
+/* The file and the ruler beside it */
+.fv-main { position: relative; flex: 1; min-height: 0; display: flex; }
+.fv-body { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--code-bg); scrollbar-width: thin; }
+.fv-ruler { position: relative; flex: none; width: 12px; background: var(--code-bg); border-left: 1px solid var(--border-soft); }
+.fv-mark {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  min-height: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--tone) 50%, transparent);
+  cursor: pointer;
+}
+.fv-mark:hover, .fv-mark.is-cur { background: var(--tone); }
+.fv-mark.is-cur { left: 0; right: 0; }
+.fv-thumb { position: absolute; left: 0; right: 0; border-radius: 2px; background: color-mix(in oklab, var(--text) 9%, transparent); pointer-events: none; }
+
+/* Notes: each reference to the open file, above its first line. Neutral; the current one has
+   the accent. */
+.fv-note { display: grid; grid-template-columns: 4.5ch auto; column-gap: var(--sp-4); padding: var(--sp-3) var(--sp-6) var(--sp-1) 0; }
+.fv-note-chip {
+  justify-self: start;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  max-width: 62ch;
+  padding: 0.3rem 0.6rem;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font: 400 var(--text-xs) / 1.4 var(--font-sans);
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+.fv-note-chip:hover { border-color: var(--border-strong); color: var(--text); }
+.fv-note.is-cur .fv-note-chip { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent-text); }
+.fv-note-rank { display: inline-grid; place-items: center; align-self: center; width: 1.1rem; height: 1.1rem; flex: none; border-radius: var(--r-pill); background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font: 600 var(--text-2xs) / 1 var(--font-sans); }
+.fv-note.is-cur .fv-note-rank { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.fv-note-where { font-weight: 600; white-space: nowrap; }
+
+/* Hover card */
+.fv-card {
+  position: fixed;
+  z-index: 45;
+  width: max-content;
+  max-width: min(40rem, calc(100vw - 24px));
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  cursor: pointer;
+  animation: fv-pop 0.12s ease-out;
+}
+@keyframes fv-pop { from { opacity: 0; transform: translateY(-3px); } }
+.fv-card-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border-soft); background: var(--surface-2); }
+.fv-card-name { flex: 1; min-width: 0; font: 400 var(--text-xs) / 1.4 var(--font-mono); overflow-wrap: anywhere; }
+.fv-card-lines { flex: none; font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--accent-text); }
+.fv-card-code { background: var(--code-bg); overflow: hidden; font-size: var(--text-xs); padding: var(--sp-1) 0; min-width: 0; }
+.fv-card-code .fv-line { grid-template-columns: 4.5ch minmax(0, 1fr); padding-right: var(--sp-3); }
+.fv-card-code .fv-src { overflow: hidden; text-overflow: ellipsis; }
+.fv-card-foot { padding: var(--sp-1) var(--sp-3); border-top: 1px solid var(--border-soft); font: 400 var(--text-2xs) / 1.6 var(--font-sans); color: var(--muted); }
+.fv-card:hover .fv-card-foot { color: var(--accent-text); }
+
+/* Below 56rem the panel takes the full width */
+@media (max-width: 56rem) {
+  .fv-panel { width: 100vw !important; }
+}

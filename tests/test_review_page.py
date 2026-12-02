@@ -3,6 +3,7 @@
     PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover review-page/tests
 """
 import importlib.util
+import io
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import threading
 import unittest
 import unittest.mock
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -74,13 +76,13 @@ def request(url, method="GET", body=None, headers=None):
 class Running:
     """A review server on a temporary file, served in a thread."""
 
-    def __init__(self, text=HOSTILE, deliver="stdout", terminal=None):
+    def __init__(self, text=HOSTILE, deliver="stdout", terminal=None, root=None):
         self.dir = tempfile.mkdtemp(prefix="review-page-test-")
         self.file = Path(self.dir) / "plan.md"
         self.file.write_text(text, encoding="utf-8")
         if terminal:
             os.environ["HC_TERMINAL_ID"] = terminal
-        self.server = rp.start(self.file, deliver)
+        self.server = rp.start(self.file, deliver, root=root)
         self.review = self.server.review
         self.base = rp.page_url(self.review)
         self.result = []
@@ -177,7 +179,8 @@ class StaticAssetTest(ServerCase):
 
     def test_page_and_css_load_nothing_from_outside(self):
         assets = SKILL / "assets"
-        for name in ("page.html", "page.css", "logic.js", "comments.js", "page.js", "code.js"):
+        for name in ("page.html", "page.css", "logic.js", "comments.js", "page.js", "code.js",
+                     "files.js", "viewer.js", "viewer.css"):
             text = (assets / name).read_text()
             self.assertNotRegex(text, r"(?:src|href|url\(|from )\s*=?\s*[\"']?https?://", name)
             self.assertNotIn("@import", text, name)
@@ -378,6 +381,146 @@ class CommentModelTest(unittest.TestCase):
             text = rp.format_reply("/tmp/plan.md", version, decision, False, comments)
             self.assertEqual(text.splitlines(), ["[review-page] /tmp/plan.md", f"Version: {version}",
                                                  *self.REPLIES[name]], name)
+
+
+class FileRulesTest(unittest.TestCase):
+    def test_file_viewer_rules_run_headless(self):
+        output = check_js_run(self, start_js_check("files-check.js"))
+        self.assertIn("files-check: all passed", output)
+
+
+def git(directory, *args):
+    subprocess.run(["git", "-C", str(directory), *args], check=True, capture_output=True)
+
+
+def make_repository():
+    """A temporary Git repository for the file viewer, and a directory outside it.
+
+    Tracked: `src/app.py`, `docs/note.md`, `blob.bin` (a NUL byte), `big.txt` (over 1 MB),
+    `out-link` (a symlink to a file outside), and `in-link` (a symlink to `src/app.py`).
+    Ignored and untracked: `.env`.
+    """
+    base = Path(tempfile.mkdtemp(prefix="review-page-repo-"))
+    repo = base / "repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "docs").mkdir()
+    (repo / "src" / "app.py").write_text("".join(f"line {n}\n" for n in range(1, 21)))
+    (repo / "docs" / "note.md").write_text("# Note\n")
+    (repo / "blob.bin").write_bytes(b"text\0more")
+    (repo / "big.txt").write_text("x" * (rp.MAX_SOURCE_BYTES + 1))
+    (repo / ".gitignore").write_text(".env\n")
+    (repo / ".env").write_text("SECRET=1\n")
+    (base / "outside.txt").write_text("outside\n")
+    os.symlink(base / "outside.txt", repo / "out-link")
+    os.symlink("src/app.py", repo / "in-link")
+    git(repo, "init", "-q")
+    git(repo, "add", "src/app.py", "docs/note.md", "blob.bin", "big.txt", ".gitignore", "out-link", "in-link")
+    return base, repo
+
+
+class FileViewerTest(ServerCase):
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("git"):
+            raise unittest.SkipTest("git is not installed")
+        cls.base, cls.repo = make_repository()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.base, ignore_errors=True)
+
+    def file(self, run, path):
+        return request(run.base + "file?path=" + urllib.parse.quote(path, safe=""))
+
+    def test_files_lists_the_tracked_files(self):
+        run = self.start(root=self.repo)
+        status, headers, body = request(run.base + "files")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["Content-Type"].startswith("application/json"))
+        self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
+        self.assertEqual(json.loads(body)["files"], [".gitignore", "big.txt", "blob.bin", "docs/note.md",
+                                                     "in-link", "out-link", "src/app.py"])
+
+    def test_a_tracked_text_file_is_sent(self):
+        run = self.start(root=self.repo)
+        status, _, body = self.file(run, "src/app.py")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(data["path"], "src/app.py")
+        self.assertEqual(data["text"], (self.repo / "src" / "app.py").read_text())
+        # A symlink to a tracked file inside the root is sent too.
+        self.assertEqual(json.loads(self.file(run, "in-link")[2])["text"], data["text"])
+
+    def test_a_line_is_not_part_of_the_path(self):
+        run = self.start(root=self.repo)
+        self.assertEqual(self.file(run, "src/app.py:3")[0], 404)
+        self.assertEqual(self.file(run, "src/app.py:3-5")[0], 404)
+
+    def test_refused_paths_get_the_same_404(self):
+        run = self.start(root=self.repo)
+        refused = (
+            ".env",  # ignored, and not on the list
+            "../outside.txt",  # outside the root
+            str(self.base / "outside.txt"),  # an absolute path
+            str(self.repo / "src" / "app.py"),  # an absolute path inside the root
+            "out-link",  # a tracked symlink out of the root
+            "blob.bin",  # binary: a NUL byte
+            "big.txt",  # over 1 MB
+            "src",  # a directory
+            "src/../src/app.py",  # not the exact path on the list
+            "./src/app.py",
+            "",
+            "nothing.txt",
+        )
+        bodies = set()
+        for path in refused:
+            status, _, body = self.file(run, path)
+            self.assertEqual(status, 404, path)
+            bodies.add(body)
+        self.assertEqual(bodies, {b"Not found.\n"})
+
+    def test_a_query_without_one_path_is_refused(self):
+        run = self.start(root=self.repo)
+        for query in ("file", "file?", "file?name=src/app.py", "file?path=src/app.py&path=docs/note.md",
+                      "file/src/app.py", "files/src/app.py"):
+            self.assertEqual(request(run.base + query)[0], 404, query)
+
+    def test_a_file_removed_after_start_is_refused(self):
+        base, repo = make_repository()
+        self.addCleanup(shutil.rmtree, base, True)
+        run = self.start(root=repo)
+        (repo / "docs" / "note.md").unlink()
+        self.assertEqual(self.file(run, "docs/note.md")[0], 404)
+
+    def test_the_token_and_host_checks_stay(self):
+        run = self.start(root=self.repo)
+        port = run.review.port
+        for path in ("/files", "/file?path=src/app.py", "/wrong/files", "/wrong/file?path=src/app.py"):
+            self.assertEqual(request(f"http://127.0.0.1:{port}{path}")[0], 403, path)
+        status, _, _ = request(run.base + "files", headers={"Host": "evil.example"})
+        self.assertEqual(status, 403)
+
+    def test_without_a_root_there_are_no_files(self):
+        run = self.start()
+        status, _, body = request(run.base + "files")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"files": []})
+        self.assertEqual(self.file(run, "src/app.py")[0], 404)
+
+    def test_the_root_resolves_to_the_top_level(self):
+        top, tracked = rp.git_root(self.repo / "src")
+        self.assertEqual(top, self.repo.resolve())
+        self.assertIn("src/app.py", tracked)
+        self.assertNotIn(".env", tracked)
+
+    def test_a_root_outside_a_work_tree_exits_7(self):
+        for root in (self.base, self.repo / ".git", self.base / "missing"):
+            with self.assertRaises(SystemExit) as caught, \
+                    unittest.mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                rp.git_root(root)
+            self.assertEqual(caught.exception.code, rp.BAD_ROOT, root)
+            self.assertIn("--root", err.getvalue())
+        self.assertEqual(rp.BAD_ROOT, 7)
 
 
 class SubmitTest(ServerCase):
@@ -639,6 +782,16 @@ class CommandTest(unittest.TestCase):
         process = self.run_command("open", "/nonexistent/file.md")
         process.communicate(timeout=15)
         self.assertEqual(process.returncode, 3)
+
+    def test_bad_root_exits_7(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plan.md"
+            path.write_text("# A\n")
+            process = self.run_command("open", str(path), "--root", directory)
+            out, err = process.communicate(timeout=15)
+            self.assertEqual(process.returncode, 7)
+            self.assertEqual(out, "")
+            self.assertIn("cannot use --root", err)
 
     def test_deliver_hc_without_a_terminal_exits_4(self):
         with tempfile.TemporaryDirectory() as directory:

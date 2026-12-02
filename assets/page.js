@@ -905,6 +905,8 @@
     });
     watchSections();
     refresh();
+    // The file viewer links code spans that name a tracked file, when it is loaded.
+    if (root.ReviewViewer) root.ReviewViewer.attach([$('intro'), ...boxes.map((box) => box.section)]);
   }
 
   boot().catch((error) => {

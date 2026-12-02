@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Open a Markdown file as a review page in the browser and return the user's reply.
 
-Usage: review-page.py open FILE [--deliver stdout|hc] [--title TEXT]
+Usage: review-page.py open FILE [--deliver stdout|hc] [--title TEXT] [--root REPO]
 
 The command starts a local server on 127.0.0.1 and prints the page URL.
 It then opens the browser. The page shows the file by sections. The user
@@ -12,6 +12,11 @@ reply and stops. The format of the reply is in ../SKILL.md.
 --deliver hc: the command returns at once, and the server stays in the
 background. On submit, the server runs `hc send $HC_TERMINAL_ID <reply>`.
 
+--root REPO: the page links file paths in code spans to the files that Git
+tracks in REPO. The command resolves REPO to its Git top level. The server
+sends a file only when `git ls-files` listed it at start, it is inside the
+root, it is a regular file of at most 1 MB, and it has no NUL byte.
+
 Set BROWSER=true to open no browser (see the webbrowser module).
 
 Exit 0: the reply was printed (stdout), or the server started (hc).
@@ -20,6 +25,7 @@ Exit 3: FILE is missing, is not a regular file, is too large, or cannot be read.
 Exit 4: --deliver hc, and HC_TERMINAL_ID is not set.
 Exit 5: no reply in 24 hours (stdout). The server stopped.
 Exit 6: the server could not start.
+Exit 7: --root is not inside a Git work tree, or Git cannot list its files.
 Exit 130: the user interrupted the command (Ctrl-C, stdout).
 """
 import argparse
@@ -30,10 +36,12 @@ import os
 import re
 import secrets
 import socket
+import stat
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import webbrowser
 from pathlib import Path
 
@@ -69,6 +77,7 @@ HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
 }
 MAX_FILE_BYTES = 5_000_000
+MAX_SOURCE_BYTES = 1_000_000  # a repository file that the file viewer shows
 MAX_BODY_BYTES = 1_000_000
 MAX_REPLY_BYTES = 100_000
 TIMEOUT_SECONDS = 24 * 60 * 60
@@ -79,6 +88,7 @@ CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ]")
 ANCHOR_KINDS = ("quote", "item", "row", "paragraph", "code", "heading", "blockquote")
 MAX_ANCHOR_TEXT = 201  # the page keeps the first 200 characters and adds "…"
 MAX_LINE = 10_000_000
+BAD_ROOT = 7  # exit code: --root is not inside a Git work tree
 
 
 class ReplyError(Exception):
@@ -184,11 +194,15 @@ def parse_submission(payload):
 class Review:
     """The state of one review page: one file, one token, one reply."""
 
-    def __init__(self, path, deliver="stdout", title=None, hc_terminal=None):
+    def __init__(self, path, deliver="stdout", title=None, hc_terminal=None, root=None, tracked=()):
         self.path = Path(path).resolve()
         self.deliver = deliver
         self.title = title
         self.hc_terminal = hc_terminal
+        # The repository top level and the files that Git tracked at start, for the file viewer.
+        self.root = Path(root).resolve() if root is not None else None
+        self.tracked = sorted(tracked) if self.root is not None else []
+        self.tracked_set = frozenset(self.tracked)
         self.token = secrets.token_urlsafe(24)
         self.shown_version = None
         self.reply = None
@@ -226,6 +240,38 @@ class Review:
             "markdown": data.decode("utf-8", errors="replace"),
             "target": self.target_label,
         }
+
+    def source(self, name):
+        """The text of one tracked file, or None when the file viewer may not send it.
+
+        The file must be on the list from start, resolve inside the root (also through a
+        symlink), be a regular file of at most MAX_SOURCE_BYTES, and have no NUL byte.
+        """
+        if self.root is None or name not in self.tracked_set:
+            return None
+        try:
+            real = (self.root / name).resolve(strict=True)
+        except (OSError, RuntimeError):
+            return None
+        if not real.is_relative_to(self.root):
+            return None
+        try:
+            descriptor = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except OSError:
+            return None
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_SOURCE_BYTES:
+                return None
+            with os.fdopen(descriptor, "rb", closefd=False) as handle:
+                data = handle.read(MAX_SOURCE_BYTES + 1)
+        except OSError:
+            return None
+        finally:
+            os.close(descriptor)
+        if len(data) > MAX_SOURCE_BYTES or b"\0" in data:
+            return None
+        return data.decode("utf-8", errors="replace")
 
     def submit(self, payload):
         """Build and deliver the reply. Return the JSON answer for the page."""
@@ -334,6 +380,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_json(200, self.review.document())
             except OSError as error:
                 self.send_text(500, f"Cannot read the file: {error}")
+        elif rest == "files":
+            self.send_json(200, {"files": self.review.tracked})
+        elif rest == "file":
+            # Each refusal is the same 404, so the answer tells nothing about files off the list.
+            query = self.path.split("#", 1)[0].partition("?")[2]
+            names = urllib.parse.parse_qs(query, keep_blank_values=True).get("path", [])
+            text = self.review.source(names[0]) if len(names) == 1 else None
+            if text is None:
+                self.send_text(404, "Not found.")
+            else:
+                self.send_json(200, {"path": names[0], "text": text})
         else:
             self.send_text(404, "Not found.")
 
@@ -410,7 +467,33 @@ def page_url(review):
     return f"http://127.0.0.1:{review.port}/{review.token}/"
 
 
-def start(path, deliver="stdout", title=None):
+def git_root(root):
+    """Return (top level, tracked paths) of the Git work tree at `root`. Raise SystemExit(BAD_ROOT)."""
+    try:
+        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=60)
+        if top.returncode != 0 or not top.stdout.strip():
+            raise OSError((top.stderr.strip() or "not a Git work tree").splitlines()[-1])
+        resolved = Path(top.stdout.strip()).resolve()
+        listed = subprocess.run(["git", "-C", str(resolved), "ls-files", "-z"],
+                                capture_output=True, timeout=60)
+        if listed.returncode != 0:
+            raise OSError("git ls-files failed")
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"review-page: cannot use --root {root}: {error}", file=sys.stderr)
+        raise SystemExit(BAD_ROOT)
+    tracked = []
+    for raw in listed.stdout.split(b"\0"):
+        try:
+            name = raw.decode("utf-8")
+        except UnicodeDecodeError:  # the page cannot name such a path
+            continue
+        if name:
+            tracked.append(name)
+    return resolved, tracked
+
+
+def start(path, deliver="stdout", title=None, root=None):
     """Create the server for a file. Raise SystemExit with a message for each failure."""
     path = Path(path)
     try:
@@ -426,7 +509,8 @@ def start(path, deliver="stdout", title=None):
     if deliver == "hc" and not terminal:
         print("review-page: --deliver hc needs HC_TERMINAL_ID.", file=sys.stderr)
         raise SystemExit(4)
-    review = Review(path, deliver, title, terminal or None)
+    top, tracked = git_root(root) if root is not None else (None, ())
+    review = Review(path, deliver, title, terminal or None, top, tracked)
     try:
         return Server(review)
     except OSError as error:
@@ -461,7 +545,7 @@ def open_browser(url):
 
 
 def command_open(args):
-    server = start(args.file, args.deliver, args.title)
+    server = start(args.file, args.deliver, args.title, args.root)
     url = page_url(server.review)
     print(f"Review page: {url}", flush=True)
     open_browser(url)
@@ -492,6 +576,7 @@ def main(argv=None):
     open_parser.add_argument("file")
     open_parser.add_argument("--deliver", choices=("stdout", "hc"), default="stdout")
     open_parser.add_argument("--title", help="text for the page header (default: the first # heading)")
+    open_parser.add_argument("--root", help="Git repository whose tracked files the page links to")
     args = parser.parse_args(argv)
     return command_open(args)
 
