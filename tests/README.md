@@ -65,7 +65,8 @@ asks for the reply in chat.
 ## 9. Comments on selected text and on blocks
 
 Open a plan with a section that has a paragraph, a list, a table with a `\|` in a cell, a code
-block, a `###` sub-heading, and a blockquote of two paragraphs, and a second section with a code
+block, a `###` sub-heading, a paragraph with a hard line break, and a blockquote of two
+paragraphs, and a second section with a code
 block between two paragraphs, a loose list item with a second paragraph and a code block, a `####`
 heading, and an indented code block. Set `BROWSER=true` and open the printed URL in a browser tool
 such as Playwright, at 1440 px and at 820 px. Pass when:
@@ -84,6 +85,8 @@ such as Playwright, at 1440 px and at 820 px. Pass when:
    at its right side, inside the window; each code block, also the one in the list item, shows its
    button in its head, next to the language label; the card shows `Paragraph`, `Heading`,
    `Blockquote`, or `Code`, with `· line N`, and the text; the code text is the code on one line;
+   the text of the paragraph with a hard line break has a space at the break, and so does a quote
+   selected across the break;
 5. a paragraph in a list item or in a blockquote, and the risk tier callout, show no button of
    their own; pointing to the second paragraph of the loose item shows the item button; the text
    of the item leaves out its code block;

@@ -319,10 +319,11 @@
   }
 
   // The text of a list item, a paragraph, a heading, or a blockquote, without its nested lists,
-  // code blocks, and tables: each of them has its own button.
+  // code blocks, and tables: each of them has its own button. A hard line break becomes a space.
   function blockText(block) {
     const copy = block.cloneNode(true);
     copy.querySelectorAll('ul, ol, .codeblock, pre, table, .abtn').forEach((node) => node.remove());
+    copy.querySelectorAll('br').forEach((node) => node.replaceWith(' '));
     return logic.anchorText(copy.textContent);
   }
 
@@ -544,10 +545,12 @@
 
   // The selected text as the file has it, without the page elements in CHROME. Each block ends
   // with a line break: the page builds some blocks, such as lanes, with no space between them.
+  // A hard line break becomes a space.
   function quoteText(range) {
     const copy = range.cloneContents();
     copy.querySelectorAll(CHROME).forEach((node) => node.remove());
     copy.querySelectorAll(BLOCKS).forEach((node) => node.append('\n'));
+    copy.querySelectorAll('br').forEach((node) => node.replaceWith(' '));
     return logic.anchorText(copy.textContent);
   }
 
