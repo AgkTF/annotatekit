@@ -76,7 +76,7 @@ HC_TIMEOUT_SECONDS = 120
 DECISIONS = {"approve": "APPROVED", "changes": "CHANGES REQUESTED"}
 VERSION = re.compile(r"[0-9a-f]{12}")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ]")
-ANCHOR_KINDS = ("quote", "item", "row")
+ANCHOR_KINDS = ("quote", "item", "row", "paragraph", "code", "heading", "blockquote")
 MAX_ANCHOR_TEXT = 201  # the page keeps the first 200 characters and adds "…"
 MAX_LINE = 10_000_000
 
@@ -139,14 +139,13 @@ def parse_anchor(anchor):
         raise ReplyError(400, "An anchor must be a JSON object.")
     kind, text, line = anchor.get("kind"), anchor.get("text"), anchor.get("line")
     if not isinstance(kind, str) or kind not in ANCHOR_KINDS:
-        raise ReplyError(400, "The anchor kind must be quote, item, or row.")
+        raise ReplyError(400, "The anchor kind must be quote, item, row, paragraph, code, heading, or blockquote.")
     if not isinstance(text, str) or not one_line(text) or len(text) > MAX_ANCHOR_TEXT:
         raise ReplyError(400, f"The anchor text must have 1 to {MAX_ANCHOR_TEXT} characters.")
     if line is not None:
-        # A quote has no line: a selection can cross formatting, so its line can be wrong.
-        if kind == "quote" or isinstance(line, bool) or not isinstance(line, int) \
-                or not 1 <= line <= MAX_LINE:
-            raise ReplyError(400, "The anchor line must be a positive whole number, for an item or a row.")
+        # The page sends a line on a quote only for text selected inside one code block.
+        if isinstance(line, bool) or not isinstance(line, int) or not 1 <= line <= MAX_LINE:
+            raise ReplyError(400, "The anchor line must be a positive whole number.")
     return {"kind": kind, "text": text, "line": line}
 
 

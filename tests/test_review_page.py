@@ -282,6 +282,17 @@ class ReplyFormatTest(unittest.TestCase):
         self.assertEqual(self.comment_line({"kind": "row", "text": "a | b", "line": 40}),
                          '1. Section "Approach", row "a | b" (line 40): Say why.')
 
+    def test_block_anchors_with_a_line(self):
+        for kind, text, line in (("paragraph", "The page shows one file.", 14), ("code", "npm test -- --watch", 21),
+                                 ("heading", "Step 2: the server", 30), ("blockquote", "Note: keep the token.", 44)):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.comment_line({"kind": kind, "text": text, "line": line}),
+                                 f'1. Section "Approach", {kind} "{text}" (line {line}): Say why.')
+
+    def test_quote_anchor_in_code_with_a_line(self):
+        self.assertEqual(self.comment_line({"kind": "quote", "text": "x = 1", "line": 23}),
+                         '1. Section "Approach", quote "x = 1" (line 23): Say why.')
+
     def test_item_and_row_anchors_without_a_line(self):
         self.assertEqual(self.comment_line({"kind": "item", "text": "x", "line": None}),
                          '1. Section "Approach", item "x": Say why.')
@@ -333,6 +344,15 @@ class CommentModelTest(unittest.TestCase):
         "changes-general-only": ["Decision: CHANGES REQUESTED", "", "1. General: Only this."],
         "approve-with-comments": ["Decision: APPROVED", "", '1. Section "One": ok', "2. General: Thanks."],
         "changes-no-sections": ["Decision: CHANGES REQUESTED", "", "1. General: All comments here."],
+        "changes-blocks": [
+            "Decision: CHANGES REQUESTED",
+            "",
+            '1. Section "Steps", paragraph "Before the code block." (line 3): Fix paragraph.',
+            '2. Section "Steps", code "const first = 1; run(first);" (line 5): Fix code.',
+            '3. Section "Steps", quote "run(first);" (line 7): Fix quote.',
+            '4. Section "Steps", heading "Fourth-level heading" (line 10): Fix heading.',
+            '5. Section "Steps", blockquote "Note: keep the \\"token\\"." (line 12): Fix blockquote.',
+        ],
     }
 
     @classmethod
@@ -425,6 +445,26 @@ class SubmitTest(ServerCase):
             "6. General: All.",
         ])
 
+    def test_block_anchors_and_a_quote_with_a_line_name_the_line(self):
+        run = self.start()
+        run.load()
+        sections = [
+            {"heading": "One", "comment": "Shorter.", "anchor": {"kind": "paragraph", "text": "The page shows it.", "line": 5}},
+            {"heading": "One", "comment": "Rename.", "anchor": {"kind": "heading", "text": "Step 2", "line": 9}},
+            {"heading": "One", "comment": "Add a flag.", "anchor": {"kind": "code", "text": "make test", "line": 11}},
+            {"heading": "One", "comment": "Why 2?", "anchor": {"kind": "quote", "text": "retry = 2", "line": 13}},
+            {"heading": "Two", "comment": "Keep it.", "anchor": {"kind": "blockquote", "text": "Note: \"x\"", "line": 20}},
+        ]
+        status, _, body = run.submit({"decision": "changes", "sections": sections})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(run.review.reply.splitlines()[4:], [
+            '1. Section "One", paragraph "The page shows it." (line 5): Shorter.',
+            '2. Section "One", heading "Step 2" (line 9): Rename.',
+            '3. Section "One", code "make test" (line 11): Add a flag.',
+            '4. Section "One", quote "retry = 2" (line 13): Why 2?',
+            '5. Section "Two", blockquote "Note: \\"x\\"" (line 20): Keep it.',
+        ])
+
     def test_anchor_with_an_empty_comment_is_dropped(self):
         run = self.start()
         run.load()
@@ -441,7 +481,12 @@ class SubmitTest(ServerCase):
                        {"kind": "word", "text": "x"}, {"kind": None, "text": "x"}, {"text": "x"},
                        {"kind": "quote"}, {"kind": "quote", "text": 5}, {"kind": "quote", "text": " \n "},
                        {"kind": "quote", "text": long_text},
-                       {"kind": "quote", "text": "x", "line": 3},
+                       {"kind": "quote", "text": "x", "line": 0},
+                       {"kind": "list", "text": "x", "line": 3}, {"kind": "pre", "text": "x", "line": 3},
+                       {"kind": "Paragraph", "text": "x", "line": 3},
+                       {"kind": "paragraph", "text": " ", "line": 3}, {"kind": "code", "text": long_text, "line": 3},
+                       {"kind": "heading", "text": "x", "line": -1}, {"kind": "code", "text": "x", "line": "4"},
+                       {"kind": "blockquote", "text": "x", "line": 1.5}, {"kind": "paragraph", "text": "x", "line": False},
                        {"kind": "item", "text": "x", "line": 0}, {"kind": "item", "text": "x", "line": -2},
                        {"kind": "item", "text": "x", "line": "3"}, {"kind": "item", "text": "x", "line": 2.5},
                        {"kind": "row", "text": "x", "line": True},

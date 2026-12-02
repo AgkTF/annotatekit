@@ -156,7 +156,24 @@ const buttons = (model) => { const s = model.state(); return { approve: s.approv
   body('approve-with-comments', approve.begin('approve'));
 }
 
-// 4. A page with no "## " sections: only the general comment.
+// 4. Comments on blocks, and a quote of selected code with its line: the model keeps each anchor
+// as the view gives it.
+{
+  const model = create({ sections: ['Steps'], compare, version: VERSION });
+  const anchors = [
+    { kind: 'paragraph', text: 'Before the code block.', line: 3 },
+    { kind: 'code', text: 'const first = 1; run(first);', line: 5 },
+    { kind: 'quote', text: 'run(first);', line: 7 },
+    { kind: 'heading', text: 'Fourth-level heading', line: 10 },
+    { kind: 'blockquote', text: 'Note: keep the "token".', line: 12 },
+  ];
+  anchors.slice().reverse().forEach((anchor) => model.setText(model.add(0, anchor, { at: anchor.line }), 'Fix ' + anchor.kind + '.'));
+  const sent = model.begin('changes');
+  expectEqual('block anchors', sent.sections.map((s) => s.anchor), anchors);
+  body('changes-blocks', sent);
+}
+
+// 5. A page with no "## " sections: only the general comment.
 {
   const model = create({ sections: [], compare, version: null });
   expectEqual('no sections', model.state().sectionCounts, []);
