@@ -166,6 +166,36 @@ such as `SKILL.md`, and `.env` and `../outside.txt`. Open it with
 
 Then open the same packet without `--root`. Pass when no code span is a link.
 
+## 13. A host layout
+
+Run this after a change to the layout hooks, to the anchors of `page.js`, or to `page.html`. It
+needs `python3`, and Playwright installed with `npm install -g playwright` and its Chromium.
+
+```text
+node review-page/tests/layout-check.mjs
+```
+
+The script serves `tests/layout-probe/plan.md` with `tests/layout-probe/serve.py`, which passes the
+`layout-probe` folder as the assets folder. The probe `layout.js` logs each hook call of
+`window.ReviewLayout`, with the comment and the geometry of its anchor. The script opens the page
+at 1440 px, comments on each block kind, on a quote in code, and on a section, and approves. Pass
+when each line is `PASS`:
+
+1. `ready` is called once, after a `refresh`, with
+   `{ boxes, doc, model, openNote, closeNote, refresh, submit, isSent }`;
+2. for a paragraph, an item, a row, a code block, a heading, and a blockquote, `place` and `open`
+   get the comment, with a target element and a range that starts inside it; a code block's target
+   is the whole block, and its range starts below the head;
+3. `close` gets the comment and its text, `refresh` follows each input, and `remove` follows the
+   close of an empty comment;
+4. the comments keep document order, with the code block before a quote inside it;
+5. a `place` or `open` hook that returns `true` replaces the page's step;
+6. `sent` gets the page answer, the reply keeps the review-page format, and the browser shows no
+   error.
+
+Then open a plan with no host layout at 1440 px and at 820 px. Pass when the screenshots equal
+those of the last release.
+
 ## Automated checks
 
 ```text

@@ -184,7 +184,7 @@ class StaticAssetTest(ServerCase):
     def test_page_and_css_load_nothing_from_outside(self):
         assets = SKILL / "assets"
         for name in ("page.html", "page.css", "logic.js", "comments.js", "page.js", "code.js",
-                     "files.js", "viewer.js", "viewer.css"):
+                     "files.js", "viewer.js", "viewer.css", "layout.js", "layout.css"):
             text = (assets / name).read_text()
             self.assertNotRegex(text, r"(?:src|href|url\(|from )\s*=?\s*[\"']?https?://", name)
             self.assertNotIn("@import", text, name)

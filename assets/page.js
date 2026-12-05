@@ -15,6 +15,14 @@
     return model !== null && model.state().sent;
   }
 
+  // A host layout (layout.js, loaded before this file) through the optional hooks of
+  // root.ReviewLayout: place, open, close, remove, refresh, sent, and ready. Without them the page
+  // keeps its own layout. A hook that returns true replaces the page's own step.
+  function layout(name, ...args) {
+    const hooks = root.ReviewLayout;
+    return hooks && typeof hooks[name] === 'function' ? hooks[name](...args) : undefined;
+  }
+
   function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -361,7 +369,8 @@
       });
     box.body.querySelectorAll('.codeblock > pre[data-line]').forEach((pre) => {
       const wrap = pre.parentElement;
-      targets.push({ kind: 'code', node: wrap, place: wrap.querySelector('.code-head'), text: logic.anchorText(pre.textContent), line: Number(pre.dataset.line) });
+      // The block is the target; its range is the code below the head, like the range of an item.
+      targets.push({ kind: 'code', node: wrap, contents: pre, place: wrap.querySelector('.code-head'), text: logic.anchorText(pre.textContent), line: Number(pre.dataset.line) });
     });
     box.body.querySelectorAll('.table-wrap[data-line]').forEach((wrap) => {
       const start = Number(wrap.dataset.line);
@@ -386,7 +395,7 @@
         if (isSent()) return;
         const existing = model.list(box.index).find((comment) => comment.view.target === target.node);
         const range = document.createRange();
-        range.selectNodeContents(target.node);
+        range.selectNodeContents(target.contents || target.node);
         openNote(existing || addComment(box, { kind: target.kind, text: target.text, line: target.line },
           { target: target.node, range, opener: button }));
       });
@@ -480,7 +489,7 @@
     noteCard(comment);
     const list = model.list(box.index);
     const next = list[list.indexOf(comment) + 1];
-    box.notes.insertBefore(view.card, next ? next.view.card : null);
+    if (!layout('place', comment)) box.notes.insertBefore(view.card, next ? next.view.card : null);
     if (view.target) view.target.classList.add('is-anchored');
     paintHighlights();
     refresh();
@@ -491,6 +500,7 @@
     const view = comment.view;
     model.remove(comment);
     view.card.remove();
+    layout('remove', comment);
     if (view.target) view.target.classList.remove('is-anchored', 'is-hot');
     if (view.opener) view.opener.classList.remove('has');
     paintHighlights();
@@ -501,6 +511,7 @@
     const view = comment.view;
     view.card.classList.add('editing');
     if (!comment.anchor) view.box.button.setAttribute('aria-expanded', 'true');
+    if (layout('open', comment)) return;
     view.area.focus({ preventScroll: true });
     view.card.scrollIntoView({ block: 'nearest', behavior: 'instant' });
   }
@@ -513,6 +524,7 @@
     view.card.classList.remove('editing');
     if (!comment.anchor) view.box.button.setAttribute('aria-expanded', 'false');
     view.shown.textContent = value;
+    layout('close', comment, value);
     const kept = model.filled(comment);
     if (!kept) removeComment(comment);
     refresh();
@@ -678,6 +690,7 @@
         if (opener && opener.classList.contains('abtn')) opener.classList.toggle('has', model.filled(comment));
       });
     });
+    layout('refresh');
     const read = boxes.filter((box) => box.read).length;
     if (boxes.length) {
       $('read-label').textContent = read + '/' + boxes.length + ' read';
@@ -825,6 +838,7 @@
       if (!response.ok) throw new Error(answer.error || 'The server refused the reply.');
       lockPage();
       showReceipt(answer);
+      layout('sent', answer);
     } catch (error) {
       model.fail();
       showError(error.message + ' Your comments stay on this page.');
@@ -907,6 +921,7 @@
     refresh();
     // The file viewer links code spans that name a tracked file, when it is loaded.
     if (root.ReviewViewer) root.ReviewViewer.attach([$('intro'), ...boxes.map((box) => box.section)]);
+    layout('ready', { boxes, doc, model, openNote, closeNote, refresh, submit, isSent });
   }
 
   boot().catch((error) => {
