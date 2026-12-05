@@ -9,13 +9,14 @@ before a change to `assets/*.js` or `scripts/review-page.py`.
 
 | Layer | File | Holds | Needs a DOM | Tested by |
 | --- | --- | --- | --- | --- |
-| Reply protocol | `scripts/review-page.py` | Payload checks, reply format, version check, one reply | No | `tests/test_review_page.py` |
-| Transport | `scripts/review-page.py` | Loopback server, token, Host and Origin checks, static files, delivery, tracked files for the file viewer | No | `tests/test_review_page.py` |
+| Reply protocol | `scripts/review-page.py` | Payload checks, reply format, version check (`Review.compose`), one reply (`Review.submit`) | No | `tests/test_review_page.py` |
+| Transport | `scripts/review-page.py` | Loopback server, token, Host and Origin checks, static files of each `Review`, delivery, tracked files for the file viewer | No | `tests/test_review_page.py` |
 | Document logic | `assets/logic.js` | Safe Markdown renderer, sections, source lines, document kinds, tones, facts | No | `tests/render-check.js` |
 | Comment model | `assets/comments.js` | Comments for each section, their order and text, counts, button rules, submit state, submit body | No | `tests/comments-check.js` |
 | File rules | `assets/files.js` | File references and short names, card lines, tabs, reference stepper, languages, lines of highlighted code | No | `tests/files-check.js` |
 | File view | `assets/viewer.js` | File links, hover card, panel, notes, ruler, page slide | Yes | Scenario 12 in `tests/README.md` |
 | View | `assets/page.js` | Page building, decoration, note cards, anchors from the DOM, selection, outline, theme, fetch | Yes | Scenarios in `tests/README.md` |
+| Host layout | `assets/layout.js`, `assets/layout.css` | Empty; a host replaces them to place the cards | Yes | Scenario 13 in `tests/README.md` |
 
 The rule: a layer uses only the layers above it in the table. `comments.js` never reads the DOM,
 and `page.js` never decides a rule of the reply. `files.js` never reads the DOM; it uses
@@ -31,6 +32,25 @@ reads:
 - `.abtn` and `.chip`: left out of the item text of a note.
 
 A change to these names in `page.js` or `page.css` also changes `viewer.js`.
+
+## Host seams
+
+A host uses the server and the page as a library. The README's
+[Library API](README.md#library-api) names each seam; this section says where each one sits.
+
+- `Review.compose(payload)` holds the reply policy: the payload checks, the version check, and the
+  reply format. `Review.submit` keeps the transport rules: the lock, the one-reply check, the size
+  limit, the delivery, and the finish step. The one-reply check runs before `compose`, so an
+  invalid body after the reply, or before the page loaded the file, gets 409, not 400.
+- `Review.static` is the list of page files of one `Review`: the host's assets folder first, then
+  `assets/`. The server makes it once, so two servers in one process can serve two layouts.
+- `page.js` calls the hooks of `window.ReviewLayout` at seven points: `place` in `addComment`,
+  `remove` in `removeComment`, `open` in `openNote`, `close` in `closeNote`, `refresh` at the end of
+  `refresh`, `sent` after the receipt, and `ready` at the end of `boot`. The hooks get the comment
+  of the model, so a layout reads the same `view` that the page builds.
+- Each block anchor has a target element and a range, so a layout places the card of a block as it
+  places the card of an item. The range of a code block is the code below its head. The comment
+  order does not change: the range still starts before any quote inside the code.
 
 ## What was mixed, and why it moves
 
