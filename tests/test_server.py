@@ -646,6 +646,28 @@ class ComposeTest(ServerCase):
         self.assertEqual(delivered, [])
         self.assertFalse(run.session.finished.is_set())
 
+    def test_a_bad_output_of_compose_is_raised_before_anything_is_sent(self):
+        # C1: a host bug; nothing is delivered or recorded, and the page stays open.
+        delivered = []
+        outputs = [(None, {}), (b"bytes", {}), ("ok", None), ("ok", ["not", "a", "mapping"]), ("ok", "text")]
+        run = self.start(compose=lambda session, payload: outputs.pop(0), deliver=delivered.append)
+        run.load()
+        for _ in range(5):
+            with self.assertRaises(TypeError):
+                run.session.submit({})
+        self.assertEqual((delivered, run.session.reply, run.session.finished.is_set()), ([], None, False))
+        with unittest.mock.patch.object(annotatekit.Server, "handle_error"), self.assertRaises(OSError):
+            outputs.append(("ok", 5))
+            run.submit({})
+        self.assertFalse(run.session.finished.is_set())
+
+    def test_a_mapping_answer_that_is_not_a_dict_is_accepted(self):
+        import types
+        run = self.start(compose=lambda session, payload: ("ok", types.MappingProxyType({"n": 1})))
+        run.load()
+        status, _, body = run.submit({})
+        self.assertEqual((status, json.loads(body)["n"]), (200, 1))
+
     def test_another_error_in_compose_drops_the_request(self):
         def broken(session, payload):
             raise ValueError("a bug in the host")

@@ -16,6 +16,7 @@ import threading
 import time
 import urllib.parse
 import webbrowser
+from collections.abc import Mapping
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -272,7 +273,8 @@ class Session:
 
         The order: the lock, the one-reply checks (409), `compose`, the UTF-8 check (400), the NUL
         check (400), the size check (413), the delivery, and the finish step. A refused reply keeps
-        the page open.
+        the page open. A `compose` that returns other than a str and a mapping raises TypeError
+        before the delivery: the request is dropped, and the page stays open.
         """
         with self.lock:
             if self.finished.is_set():
@@ -280,6 +282,10 @@ class Session:
             if self.shown_version is None:
                 raise ReplyError(409, "The page has not loaded the file yet.")
             reply, answer = self.compose(self, payload)
+            if not isinstance(reply, str) or not isinstance(answer, Mapping):
+                # A host bug, not a bad body: raise before anything is delivered or recorded.
+                raise TypeError("compose must return (reply, answer): a str and a mapping, "
+                                f"not ({type(reply).__name__}, {type(answer).__name__})")
             try:
                 data = reply.encode("utf-8")
             except UnicodeEncodeError:
@@ -293,7 +299,7 @@ class Session:
                 self.deliver(reply)
             self.reply = reply
             self.finished.set()
-        return {"ok": True, "target": self.target, **answer}
+        return {"ok": True, "target": self.target, **dict(answer)}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

@@ -86,7 +86,8 @@ release; in `0.x`, a minor release.
   - `compose(session, payload)`: the reply policy, required. It returns `(reply, answer)`: the reply
     text, and a dict that the page answer adds. It reads `session.path`, `session.shown_version`
     (the version of the last `GET doc`), and `session.read_file()` (the bytes and the version now).
-    It refuses a body only by raising `ReplyError`; any other exception drops the request.
+    It refuses a body only by raising `ReplyError`; any other exception drops the request. An
+    output other than a str and a mapping raises `TypeError` before the delivery.
   - `assets`: folders whose files the server sends before the files of `web/`. The first folder with
     a path wins: a file with the same path replaces the engine's file, and a new path adds a file.
     Only `.html`, `.css`, `.js`, and `.woff2` files are sent. Each folder is resolved when the
