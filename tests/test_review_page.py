@@ -696,6 +696,20 @@ class SubmitTest(ServerCase):
         self.assertEqual(status, 200)
         self.assertNotIn("quote", run.review.reply)
 
+    def test_text_with_a_lone_surrogate_is_refused(self):
+        run = self.start()
+        run.load()
+        version = run.doc["version"]
+        for text in ('"general": "\\ud800"',
+                     '"sections": [{"heading": "One", "comment": "x\\udfff"}]',
+                     '"sections": [{"heading": "\\ud800", "comment": "x"}]',
+                     '"sections": [{"heading": "One", "comment": "x", "anchor": {"kind": "quote", "text": "\\ud800"}}]'):
+            body = ('{"decision": "changes", "version": "%s", %s}' % (version, text)).encode()
+            status, headers, raw = run.submit(body)
+            self.assertEqual(status, 400, body)
+            self.assertIn("UTF-8", json.loads(raw)["error"], body)
+        self.assertFalse(run.review.finished.is_set())
+
     def test_bad_anchors_are_refused(self):
         run = self.start()
         run.load()

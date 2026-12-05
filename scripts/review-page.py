@@ -146,6 +146,15 @@ def format_reply(path, version, decision, warning, comments):
     return "\n".join(lines)
 
 
+def check_utf8(*texts):
+    """Refuse text that cannot be UTF-8, such as a lone surrogate that valid JSON can hold."""
+    for text in texts:
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ReplyError(400, "The text has a character that is not valid UTF-8.") from None
+
+
 def parse_anchor(anchor):
     """Validate the anchor of a section entry. Return None or {kind, text, line}."""
     if anchor is None:
@@ -157,6 +166,7 @@ def parse_anchor(anchor):
         raise ReplyError(400, "The anchor kind must be quote, item, row, paragraph, code, heading, or blockquote.")
     if not isinstance(text, str) or not one_line(text) or len(text) > MAX_ANCHOR_TEXT:
         raise ReplyError(400, f"The anchor text must have 1 to {MAX_ANCHOR_TEXT} characters.")
+    check_utf8(text)
     if line is not None:
         # The page sends a line on a quote only for text selected inside one code block.
         if isinstance(line, bool) or not isinstance(line, int) or not 1 <= line <= MAX_LINE:
@@ -183,9 +193,11 @@ def parse_submission(payload):
         if not isinstance(item, dict) or not isinstance(item.get("heading"), str) \
                 or not isinstance(item.get("comment"), str):
             raise ReplyError(400, "A section entry is not valid.")
+        check_utf8(item["heading"], item["comment"])
         anchor = parse_anchor(item.get("anchor"))
         if multi_line(item["comment"]):
             comments.append((item["heading"], anchor, item["comment"]))
+    check_utf8(general)
     if multi_line(general):
         comments.append((None, None, general))
     if decision == "changes" and not comments:
