@@ -277,36 +277,40 @@ class Review:
             return None
         return data.decode("utf-8", errors="replace")
 
-    def submit(self, payload):
-        """Build and deliver the reply. Return the JSON answer for the page."""
+    def compose(self, payload):
+        """The reply policy: validate the JSON body and build the reply.
+
+        Return (reply, answer): the reply text, and the fields of the page answer (`decision`,
+        `version`, `warning`, and any other). Raise ReplyError to refuse the body. `submit` calls
+        it under the lock, after the one-reply check; a subclass overrides it to change the policy.
+        """
         decision, comments, version = parse_submission(payload)
+        try:
+            _, current = self.read_file()
+        except OSError:
+            current = None
+        # Name the version that the submitting page showed. A body with no valid version gets
+        # the last version that any page loaded, and a warning.
+        shown = version or self.shown_version
+        warning = version is None or current != shown
+        reply = format_reply(self.path, shown, decision, warning, comments)
+        return reply, {"decision": DECISIONS[decision], "version": shown, "warning": warning}
+
+    def submit(self, payload):
+        """Build the reply with `compose`, deliver it once, and return the JSON answer for the page."""
         with self.lock:
             if self.finished.is_set():
                 raise ReplyError(409, "A reply was already sent.")
             if self.shown_version is None:
                 raise ReplyError(409, "The page has not loaded the file yet.")
-            try:
-                _, current = self.read_file()
-            except OSError:
-                current = None
-            # Name the version that the submitting page showed. A body with no valid version
-            # gets the last version that any page loaded, and a warning.
-            shown = version or self.shown_version
-            warning = version is None or current != shown
-            reply = format_reply(self.path, shown, decision, warning, comments)
+            reply, answer = self.compose(payload)
             if len(reply.encode("utf-8")) > MAX_REPLY_BYTES:
                 raise ReplyError(413, "The reply is too long. Shorten the comments.")
             self.deliver_reply(reply)
             self.reply = reply
             self.target = self.target_label
             self.finished.set()
-        return {
-            "ok": True,
-            "decision": DECISIONS[decision],
-            "version": shown,
-            "warning": warning,
-            "target": self.target,
-        }
+        return {"ok": True, **answer, "target": self.target}
 
     def deliver_reply(self, reply):
         if self.deliver != "hc":

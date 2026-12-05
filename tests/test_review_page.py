@@ -76,13 +76,17 @@ def request(url, method="GET", body=None, headers=None):
 class Running:
     """A review server on a temporary file, served in a thread."""
 
-    def __init__(self, text=HOSTILE, deliver="stdout", terminal=None, root=None):
+    def __init__(self, text=HOSTILE, deliver="stdout", terminal=None, root=None, review=None):
+        """`review`, when given, makes the Review from the file path, as a library caller does."""
         self.dir = tempfile.mkdtemp(prefix="review-page-test-")
         self.file = Path(self.dir) / "plan.md"
         self.file.write_text(text, encoding="utf-8")
         if terminal:
             os.environ["HC_TERMINAL_ID"] = terminal
-        self.server = rp.start(self.file, deliver, root=root)
+        if review is None:
+            self.server = rp.start(self.file, deliver, root=root)
+        else:
+            self.server = rp.Server(review(self.file))
         self.review = self.server.review
         self.base = rp.page_url(self.review)
         self.result = []
@@ -670,6 +674,48 @@ class SubmitTest(ServerCase):
         run.load()
         status, _, _ = run.submit({"decision": "changes", "general": "x" * 150_000})
         self.assertEqual(status, 413)
+
+
+class ComposeTest(ServerCase):
+    """A library caller changes the reply policy with `compose`, and keeps the one-reply guard."""
+
+    class Short(rp.Review):
+        def compose(self, payload):
+            decision, comments, version = rp.parse_submission(payload)
+            text = "short: " + " / ".join(comment for _, _, comment in comments)
+            return text, {"decision": "NOTED", "version": "v1", "warning": False, "preview": text}
+
+    def test_a_subclass_that_overrides_only_compose_sends_its_own_text(self):
+        run = self.start(review=self.Short)
+        run.load()
+        status, _, body = run.submit({"decision": "approve", "general": "one",
+                                      "sections": [{"heading": "One", "comment": "two"}]})
+        self.assertEqual(status, 200)
+        self.assertEqual(run.review.reply, "short: two / one")
+        self.assertEqual(json.loads(body), {
+            "ok": True, "decision": "NOTED", "version": "v1", "warning": False, "preview": "short: two / one",
+            "target": "the agent that waits for this page",
+        })
+        self.assertTrue(run.review.finished.is_set())
+
+    def test_a_second_submit_to_the_subclass_gets_409(self):
+        run = self.start(review=self.Short)
+        run.load()
+        self.assertEqual(run.submit({"decision": "approve", "general": "one"})[0], 200)
+        with self.assertRaises(rp.ReplyError) as caught:
+            run.review.submit({"decision": "approve", "general": "again"})
+        self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(run.review.reply, "short: one")
+
+    def test_the_subclass_reply_keeps_the_size_limit(self):
+        class Long(rp.Review):
+            def compose(self, payload):
+                return "x" * (rp.MAX_REPLY_BYTES + 1), {"decision": "NOTED", "version": "", "warning": False}
+
+        run = self.start(review=Long)
+        run.load()
+        self.assertEqual(run.submit({"decision": "approve"})[0], 413)
+        self.assertFalse(run.review.finished.is_set())
 
 
 class VersionTest(ServerCase):
