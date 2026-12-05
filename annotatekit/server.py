@@ -1,41 +1,14 @@
-#!/usr/bin/env python3
-"""Open a Markdown file as a review page in the browser and return the user's reply.
+"""The loopback server of one annotatekit page: one file, one token, one reply.
 
-Usage: review-page.py open FILE [--deliver stdout|hc] [--title TEXT] [--root REPO]
-
-The command starts a local server on 127.0.0.1 and prints the page URL.
-It then opens the browser. The page shows the file by sections. The user
-writes comments, and then approves or requests changes. The server sends one
-reply and stops. The format of the reply is in ../SKILL.md.
-
---deliver stdout (default): the command waits, prints the reply, and exits.
---deliver hc: the command returns at once, and the server stays in the
-background. On submit, the server runs `hc send $HC_TERMINAL_ID <reply>`.
-
---root REPO: the page links file paths in code spans to the files that Git
-tracks in REPO. The command resolves REPO to its Git top level. The server
-sends a file only when `git ls-files` listed it at start, it is inside the
-root, it is a regular file of at most 1 MB, and it has no NUL byte.
-
-Set BROWSER=true to open no browser (see the webbrowser module).
-
-Exit 0: the reply was printed (stdout), or the server started (hc).
-Exit 2: wrong usage (argparse).
-Exit 3: FILE is missing, is not a regular file, is too large, or cannot be read.
-Exit 4: --deliver hc, and HC_TERMINAL_ID is not set.
-Exit 5: no reply in 24 hours (stdout). The server stopped.
-Exit 6: the server could not start.
-Exit 7: --root is not inside a Git work tree, or Git cannot list its files.
-Exit 130: the user interrupted the command (Ctrl-C, stdout).
+A host makes a `Session` with its reply policy `compose`, serves it with `Server(session).run()`,
+and hands the reply on. The routes and statuses are in protocol.md. Only the standard library.
 """
-import argparse
 import hashlib
 import http.server
 import json
 import os
 import re
 import secrets
-import socket
 import stat
 import subprocess
 import sys
@@ -45,31 +18,13 @@ import urllib.parse
 import webbrowser
 from pathlib import Path
 
-ASSETS = Path(__file__).resolve().parent.parent / "assets"
+WEB = Path(__file__).resolve().parent / "web"
 TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".woff2": "font/woff2",
 }
-
-
-def static_files(folders):
-    """Map each URL path under the token to (file, content type). Only these paths are served.
-
-    The first folder that has a path wins, so a host's folder before ASSETS replaces or adds
-    files. The empty path is page.html.
-    """
-    files = {}
-    for folder in reversed([Path(folder) for folder in folders]):
-        for path in sorted(folder.rglob("*")):
-            if path.is_file() and path.suffix in TYPES:
-                files[path.relative_to(folder).as_posix()] = (path, TYPES[path.suffix])
-    if "page.html" in files:
-        files[""] = files["page.html"]
-    return files
-
-
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; "
     "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -81,19 +36,18 @@ HEADERS = {
     "Cache-Control": "no-store",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
-MAX_FILE_BYTES = 5_000_000
 MAX_SOURCE_BYTES = 1_000_000  # a repository file that the file viewer shows
 MAX_BODY_BYTES = 1_000_000
 MAX_REPLY_BYTES = 100_000
 TIMEOUT_SECONDS = 24 * 60 * 60
 HC_TIMEOUT_SECONDS = 120
-DECISIONS = {"approve": "APPROVED", "changes": "CHANGES REQUESTED"}
+DEFAULT_TARGET = "the agent that waits for this page"
 VERSION = re.compile(r"[0-9a-f]{12}")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ]")
 ANCHOR_KINDS = ("quote", "item", "row", "paragraph", "code", "heading", "blockquote")
 MAX_ANCHOR_TEXT = 201  # the page keeps the first 200 characters and adds "…"
 MAX_LINE = 10_000_000
-BAD_ROOT = 7  # exit code: --root is not inside a Git work tree
+MAX_SECTIONS = 500
 
 
 class ReplyError(Exception):
@@ -106,57 +60,54 @@ class ReplyError(Exception):
 
 
 def one_line(text):
+    """The text on one line, with no control character."""
     return CONTROL.sub(" ", str(text)).replace("\n", " ").replace("\t", " ").strip()
 
 
 def multi_line(text):
+    """The text with its line breaks, with no other control character."""
     text = str(text).replace("\r\n", "\n").replace("\r", "\n")
     return CONTROL.sub(" ", text.replace("\t", "    ")).strip()
 
 
 def file_version(data):
+    """The first 12 hex digits of the sha256 of the file bytes."""
     return hashlib.sha256(data).hexdigest()[:12]
 
 
-def format_reply(path, version, decision, warning, comments):
-    """Build the reply text.
+def display_path(path):
+    """The path as text that encodes as UTF-8: a byte that is not valid UTF-8 shows as U+FFFD."""
+    return os.fsencode(path).decode("utf-8", errors="replace")
 
-    `comments` is a list of (heading, anchor, text). `heading` is None for General. `anchor` is
-    None, or a dict with `kind`, `text`, and `line` (None for no line). A double quote in the
-    anchor text becomes \\", so the text between the quotes is clear.
+
+def static_files(folders):
+    """Map each URL path under the token to (file, content type). Only these paths are served.
+
+    The first folder that has a path wins. The empty path is page.html.
     """
-    lines = [
-        f"[review-page] {one_line(path)}",
-        f"Version: {version}",
-        f"Decision: {DECISIONS[decision]}",
-    ]
-    if warning:
-        lines.append("Warning: the file changed after the page opened.")
-    if comments:
-        lines.append("")
-    for number, (heading, anchor, text) in enumerate(comments, 1):
-        body = multi_line(text).replace("\n", "\n   ")
-        label = "General" if heading is None else f'Section "{one_line(heading)}"'
-        if anchor:
-            quoted = one_line(anchor["text"]).replace('"', '\\"')
-            label += f', {anchor["kind"]} "{quoted}"'
-            if anchor.get("line") is not None:
-                label += f' (line {anchor["line"]})'
-        lines.append(f"{number}. {label}: {body}")
-    return "\n".join(lines)
+    files = {}
+    for folder in reversed([Path(folder) for folder in folders]):
+        for path in sorted(folder.rglob("*")):
+            if path.is_file() and path.suffix in TYPES:
+                files[path.relative_to(folder).as_posix()] = (path, TYPES[path.suffix])
+    if "page.html" in files:
+        files[""] = files["page.html"]
+    return files
 
 
-def check_utf8(reply):
-    """Refuse a reply that cannot be UTF-8: a lone surrogate that valid JSON can hold, or a file
-    name that is not valid UTF-8."""
-    try:
-        reply.encode("utf-8")
-    except UnicodeEncodeError:
-        raise ReplyError(400, "The reply has a character that is not valid UTF-8.") from None
+def assets_folder(folder):
+    """Resolve one assets folder. Raise ValueError for an empty path or a path that is not a directory."""
+    # Path("") is Path("."): refuse an empty path in each form, not only the str "".
+    if Path(folder) == Path(""):
+        raise ValueError(f"The assets folder path is empty: {os.fspath(folder)!r}")
+    resolved = Path(folder).resolve()
+    if not resolved.is_dir():
+        raise ValueError(f"The assets folder is not a directory: {os.fspath(folder)!r}")
+    return resolved
 
 
 def parse_anchor(anchor):
-    """Validate the anchor of a section entry. Return None or {kind, text, line}."""
+    """Check the anchor of a section entry. Return None or {kind, text, line}."""
     if anchor is None:
         return None
     if not isinstance(anchor, dict):
@@ -173,19 +124,20 @@ def parse_anchor(anchor):
     return {"kind": kind, "text": text, "line": line}
 
 
-def parse_submission(payload):
-    """Validate the JSON body. Return (decision, comments, version).
+def parse_comments(payload):
+    """Check the comments of a submit body. Return (comments, version).
 
-    `version` is the version that the page showed, or None when the body has no valid one.
+    `comments` is a list of (heading, anchor, text), in the order of the body: the section entries,
+    then the general comment. `heading` is None for the general comment. `anchor` is None, or a
+    dict with `kind`, `text`, and `line` (None for no line). A comment with no text other than
+    space is left out. `version` is the version that the page showed, or None when the body has no
+    valid one. A host reads its own fields, such as a decision, from the payload.
     """
     if not isinstance(payload, dict):
         raise ReplyError(400, "The body must be a JSON object.")
-    decision = payload.get("decision")
-    if not isinstance(decision, str) or decision not in DECISIONS:
-        raise ReplyError(400, "The decision must be approve or changes.")
     sections = payload.get("sections", [])
     general = payload.get("general", "")
-    if not isinstance(sections, list) or len(sections) > 500 or not isinstance(general, str):
+    if not isinstance(sections, list) or len(sections) > MAX_SECTIONS or not isinstance(general, str):
         raise ReplyError(400, "The sections or the general comment are not valid.")
     comments = []
     for item in sections:
@@ -197,42 +149,58 @@ def parse_submission(payload):
             comments.append((item["heading"], anchor, item["comment"]))
     if multi_line(general):
         comments.append((None, None, general))
-    if decision == "changes" and not comments:
-        raise ReplyError(400, "Request changes needs one comment or more.")
     version = payload.get("version")
     if not (isinstance(version, str) and VERSION.fullmatch(version)):
         version = None
-    return decision, comments, version
+    return comments, version
 
 
-class Review:
-    """The state of one review page: one file, one token, one reply."""
+def deliver_hc(terminal):
+    """A `deliver` callable that runs `hc send <terminal> <reply>`. A failure raises ReplyError(502)."""
 
-    def __init__(self, path, deliver="stdout", title=None, hc_terminal=None, root=None, tracked=(),
-                 assets=None):
+    def deliver(reply):
+        try:
+            done = subprocess.run(
+                ["hc", "send", terminal, reply],
+                capture_output=True, text=True, timeout=HC_TIMEOUT_SECONDS,
+            )
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            raise ReplyError(502, f"hc send failed: {error}") from error
+        if done.returncode != 0:
+            detail = (done.stderr or done.stdout).strip()[:300]
+            raise ReplyError(502, f"hc send failed (exit {done.returncode}): {detail}")
+
+    return deliver
+
+
+class Session:
+    """The state of one page: one file, one token, one reply.
+
+    `compose(session, payload)` is the host's reply policy. It returns (reply, answer): the reply
+    text, and the fields that the page answer adds. It refuses a body only by raising ReplyError;
+    any other exception drops the request. `assets` is a list of folders whose files the server
+    sends before the files of `web/`: the first folder with a path wins. `deliver` is None, which
+    keeps the reply in `session.reply` for the host, or a callable `deliver(reply)` that raises
+    ReplyError(502) when it fails. `target` names who gets the reply, on the page and in the
+    answer. `root` and `tracked` are the Git top level and its tracked files, for the file viewer.
+    """
+
+    def __init__(self, path, *, compose, assets=(), deliver=None, title=None, target=DEFAULT_TARGET,
+                 root=None, tracked=()):
+        if not callable(compose):
+            raise TypeError("compose must be a callable compose(session, payload)")
         self.path = Path(path).resolve()
-        # The page files: those of `assets`, a host's folder, then the default ones.
-        folders = [ASSETS]
-        if assets is not None:
-            # Path("") is Path("."): refuse an empty path in each form, not only the str "".
-            if Path(assets) == Path(""):
-                raise ValueError(f"The assets folder path is empty: {os.fspath(assets)!r}")
-            folder = Path(assets).resolve()
-            if not folder.is_dir():
-                raise ValueError(f"The assets folder is not a directory: {os.fspath(assets)!r}")
-            folders.insert(0, folder)
-        self.static = static_files(folders)
+        self.compose = compose
+        self.static = static_files([*(assets_folder(folder) for folder in assets), WEB])
         self.deliver = deliver
         self.title = title
-        self.hc_terminal = hc_terminal
-        # The repository top level and the files that Git tracked at start, for the file viewer.
+        self.target = target
         self.root = Path(root).resolve() if root is not None else None
         self.tracked = sorted(tracked) if self.root is not None else []
         self.tracked_set = frozenset(self.tracked)
         self.token = secrets.token_urlsafe(24)
         self.shown_version = None
         self.reply = None
-        self.target = None
         self.lock = threading.Lock()
         self.finished = threading.Event()
         self.port = None
@@ -245,26 +213,22 @@ class Review:
         """The Origin values that the server accepts: the same names as the Host values."""
         return tuple(f"http://{host}" for host in self.hosts())
 
-    @property
-    def target_label(self):
-        if self.deliver == "hc":
-            return f"terminal {self.hc_terminal} (through hc)"
-        return "the agent that waits for this page"
-
     def read_file(self):
+        """The file bytes and their version."""
         data = self.path.read_bytes()
         return data, file_version(data)
 
     def document(self):
+        """The answer to `GET doc`. It records the version that the page shows."""
         data, version = self.read_file()
         self.shown_version = version
         return {
-            "file_name": self.path.name,
-            "path": str(self.path),
+            "file_name": display_path(self.path.name),
+            "path": display_path(self.path),
             "title": self.title,
             "version": version,
             "markdown": data.decode("utf-8", errors="replace"),
-            "target": self.target_label,
+            "target": self.target,
         }
 
     def source(self, name):
@@ -303,65 +267,42 @@ class Review:
             return None
         return data.decode("utf-8", errors="replace")
 
-    def compose(self, payload):
-        """The reply policy: validate the JSON body and build the reply.
-
-        Return (reply, answer): the reply text, and the fields of the page answer (`decision`,
-        `version`, `warning`, and any other). Refuse the body only by raising ReplyError, with its
-        HTTP status: any other exception drops the request. `submit` calls it under the lock,
-        after the one-reply check; a host's subclass overrides it to change the policy.
-        """
-        decision, comments, version = parse_submission(payload)
-        try:
-            _, current = self.read_file()
-        except OSError:
-            current = None
-        # Name the version that the submitting page showed. A body with no valid version gets
-        # the last version that any page loaded, and a warning.
-        shown = version or self.shown_version
-        warning = version is None or current != shown
-        reply = format_reply(self.path, shown, decision, warning, comments)
-        return reply, {"decision": DECISIONS[decision], "version": shown, "warning": warning}
-
     def submit(self, payload):
-        """Build the reply with `compose`, deliver it once, and return the JSON answer for the page."""
+        """Build the reply with `compose`, deliver it once, and return the JSON answer for the page.
+
+        The order: the lock, the one-reply checks (409), `compose`, the UTF-8 check (400), the NUL
+        check (400), the size check (413), the delivery, and the finish step. A refused reply keeps
+        the page open.
+        """
         with self.lock:
             if self.finished.is_set():
                 raise ReplyError(409, "A reply was already sent.")
             if self.shown_version is None:
                 raise ReplyError(409, "The page has not loaded the file yet.")
-            reply, answer = self.compose(payload)
-            check_utf8(reply)
-            if len(reply.encode("utf-8")) > MAX_REPLY_BYTES:
+            reply, answer = self.compose(self, payload)
+            try:
+                data = reply.encode("utf-8")
+            except UnicodeEncodeError:
+                # A lone surrogate that valid JSON can hold, copied into the reply.
+                raise ReplyError(400, "The reply has a character that is not valid UTF-8.") from None
+            if "\0" in reply:
+                raise ReplyError(400, "The reply has a NUL character.")
+            if len(data) > MAX_REPLY_BYTES:
                 raise ReplyError(413, "The reply is too long. Shorten the comments.")
-            self.deliver_reply(reply)
+            if self.deliver is not None:
+                self.deliver(reply)
             self.reply = reply
-            self.target = self.target_label
             self.finished.set()
-        return {"ok": True, **answer, "target": self.target}
-
-    def deliver_reply(self, reply):
-        if self.deliver != "hc":
-            return
-        try:
-            done = subprocess.run(
-                ["hc", "send", self.hc_terminal, reply],
-                capture_output=True, text=True, timeout=HC_TIMEOUT_SECONDS,
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise ReplyError(502, f"hc send failed: {error}") from error
-        if done.returncode != 0:
-            detail = (done.stderr or done.stdout).strip()[:300]
-            raise ReplyError(502, f"hc send failed (exit {done.returncode}): {detail}")
+        return {"ok": True, "target": self.target, **answer}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    server_version = "review-page"
+    server_version = "annotatekit"
     sys_version = ""
 
     @property
-    def review(self):
-        return self.server.review
+    def session(self):
+        return self.server.session
 
     def log_message(self, format, *args):  # keep the terminal clean
         pass
@@ -386,14 +327,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_body(status, "text/plain; charset=utf-8", (text + "\n").encode())
 
     def route(self):
-        """Return the path after the token, or None when the request is refused."""
-        if self.headers.get("Host") not in self.review.hosts():
+        """Return the path after the token, percent-decoded, or None when the request is refused."""
+        if self.headers.get("Host") not in self.session.hosts():
             self.send_text(403, "Forbidden: wrong host.")
             return None
         path = self.path.split("?", 1)[0].split("#", 1)[0]
         parts = path.split("/", 2)
         given = parts[1] if len(parts) > 1 else ""
-        if not secrets.compare_digest(given.encode(), self.review.token.encode()):
+        if not secrets.compare_digest(given.encode(), self.session.token.encode()):
             self.send_text(403, "Forbidden: missing or wrong token.")
             return None
         if len(parts) == 2:
@@ -402,27 +343,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return None
-        return parts[2]
+        return urllib.parse.unquote(parts[2])
 
     def do_GET(self):
         rest = self.route()
         if rest is None:
             return
-        if rest in self.review.static:
-            path, content_type = self.review.static[rest]
+        if rest in self.session.static:
+            path, content_type = self.session.static[rest]
             self.send_body(200, content_type, path.read_bytes())
         elif rest == "doc":
             try:
-                self.send_json(200, self.review.document())
+                self.send_json(200, self.session.document())
             except OSError as error:
                 self.send_text(500, f"Cannot read the file: {error}")
         elif rest == "files":
-            self.send_json(200, {"files": self.review.tracked})
+            self.send_json(200, {"files": self.session.tracked})
         elif rest == "file":
             # Each refusal is the same 404, so the answer tells nothing about files off the list.
             query = self.path.split("#", 1)[0].partition("?")[2]
             names = urllib.parse.parse_qs(query, keep_blank_values=True).get("path", [])
-            text = self.review.source(names[0]) if len(names) == 1 else None
+            text = self.session.source(names[0]) if len(names) == 1 else None
             if text is None:
                 self.send_text(404, "Not found.")
             else:
@@ -440,7 +381,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_text(404, "Not found.")
             return
         origin = self.headers.get("Origin")
-        if origin is not None and origin not in self.review.origins():
+        if origin is not None and origin not in self.session.origins():
             self.send_text(403, "Forbidden: wrong origin.")
             return
         if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
@@ -461,14 +402,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_json(400, {"ok": False, "error": "The body is not valid JSON."})
                 return
             try:
-                answer = self.review.submit(payload)
+                answer = self.session.submit(payload)
             except ReplyError as error:
                 self.send_json(error.status, {"ok": False, "error": error.message})
             else:
                 self.send_json(200, answer)
         finally:
             # Stop after the reply is recorded, also when the response write fails.
-            if self.review.finished.is_set():
+            if self.session.finished.is_set():
                 self.server.stop = True
 
     def refuse(self):
@@ -479,14 +420,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class Server(http.server.ThreadingHTTPServer):
+    """The loopback server of one Session, on 127.0.0.1 at a random free port."""
+
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, review):
+    def __init__(self, session):
         super().__init__(("127.0.0.1", 0), Handler)
-        self.review = review
+        self.session = session
         self.stop = False
-        review.port = self.server_address[1]
+        session.port = self.server_address[1]
 
     def run(self, timeout=TIMEOUT_SECONDS):
         """Serve until one reply is sent, or until the timeout. Return True when a reply was sent."""
@@ -498,15 +441,19 @@ class Server(http.server.ThreadingHTTPServer):
             time.sleep(0.2)  # let the last response reach the browser
         finally:
             self.server_close()
-        return self.review.finished.is_set()
+        return self.session.finished.is_set()
 
 
-def page_url(review):
-    return f"http://127.0.0.1:{review.port}/{review.token}/"
+def page_url(session):
+    """The page root: http://127.0.0.1:<port>/<token>/."""
+    return f"http://127.0.0.1:{session.port}/{session.token}/"
 
 
-def git_root(root):
-    """Return (top level, tracked paths) of the Git work tree at `root`. Raise SystemExit(BAD_ROOT)."""
+def git_files(root):
+    """Return (top level, tracked paths) of the Git work tree at `root`. Raise OSError.
+
+    A tracked path that is not valid UTF-8 is left out: the page cannot name it.
+    """
     try:
         top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
                              capture_output=True, text=True, timeout=60)
@@ -517,50 +464,25 @@ def git_root(root):
                                 capture_output=True, timeout=60)
         if listed.returncode != 0:
             raise OSError("git ls-files failed")
-    except (OSError, subprocess.TimeoutExpired) as error:
-        print(f"review-page: cannot use --root {root}: {error}", file=sys.stderr)
-        raise SystemExit(BAD_ROOT)
+    except subprocess.TimeoutExpired as error:
+        raise OSError(str(error)) from error
     tracked = []
     for raw in listed.stdout.split(b"\0"):
         try:
             name = raw.decode("utf-8")
-        except UnicodeDecodeError:  # the page cannot name such a path
+        except UnicodeDecodeError:
             continue
         if name:
             tracked.append(name)
     return resolved, tracked
 
 
-def start(path, deliver="stdout", title=None, root=None):
-    """Create the server for a file. Raise SystemExit with a message for each failure."""
-    path = Path(path)
-    try:
-        if not path.is_file():
-            raise OSError("not a regular file")
-        if path.stat().st_size > MAX_FILE_BYTES:
-            raise OSError(f"the file is larger than {MAX_FILE_BYTES // 1_000_000} MB")
-        path.read_bytes()
-    except OSError as error:
-        print(f"review-page: cannot use {path}: {error}", file=sys.stderr)
-        raise SystemExit(3)
-    terminal = os.environ.get("HC_TERMINAL_ID", "").strip()
-    if deliver == "hc" and not terminal:
-        print("review-page: --deliver hc needs HC_TERMINAL_ID.", file=sys.stderr)
-        raise SystemExit(4)
-    top, tracked = git_root(root) if root is not None else (None, ())
-    review = Review(path, deliver, title, terminal or None, top, tracked)
-    try:
-        return Server(review)
-    except OSError as error:
-        print(f"review-page: cannot start the server: {error}", file=sys.stderr)
-        raise SystemExit(6)
-
-
 def open_browser(url):
-    """Open the URL with the browser's stdout and stderr sent to /dev/null.
+    """Open the URL with the browser's stdout and stderr sent to /dev/null. Return True when a browser opened.
 
     A browser that inherits the command's output writes log lines there and keeps a pipe on it
-    open after the command exits. No server thread runs yet, so the descriptor swap is safe.
+    open after the command exits. Call it before any server thread runs: the descriptor swap is
+    then safe.
     """
     sys.stdout.flush()
     sys.stderr.flush()
@@ -571,53 +493,11 @@ def open_browser(url):
         os.dup2(devnull, 2)
         try:
             opened = webbrowser.open(url)
-        except Exception:  # webbrowser can fail in many ways; the URL is already printed
+        except Exception:  # webbrowser can fail in many ways; the caller prints the URL
             opened = False
     finally:
         os.dup2(saved[0], 1)
         os.dup2(saved[1], 2)
         for descriptor in (devnull, *saved):
             os.close(descriptor)
-    if not opened:
-        print("review-page: no browser opened. Open the URL by hand.", file=sys.stderr)
-
-
-def command_open(args):
-    server = start(args.file, args.deliver, args.title, args.root)
-    url = page_url(server.review)
-    print(f"Review page: {url}", flush=True)
-    open_browser(url)
-    if args.deliver == "hc":
-        if os.fork() != 0:
-            return 0
-        os.setsid()
-        devnull = os.open(os.devnull, os.O_RDWR)
-        for descriptor in (0, 1, 2):
-            os.dup2(devnull, descriptor)
-        server.run()
-        return 0
-    try:
-        sent = server.run()
-    except KeyboardInterrupt:
-        return 130
-    if not sent:
-        print("review-page: no reply in 24 hours. The server stopped.", file=sys.stderr)
-        return 5
-    print(server.review.reply, flush=True)
-    return 0
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description="Show a Markdown file as a review page.")
-    commands = parser.add_subparsers(dest="command", required=True)
-    open_parser = commands.add_parser("open", help="open a file in the review page")
-    open_parser.add_argument("file")
-    open_parser.add_argument("--deliver", choices=("stdout", "hc"), default="stdout")
-    open_parser.add_argument("--title", help="text for the page header (default: the first # heading)")
-    open_parser.add_argument("--root", help="Git repository whose tracked files the page links to")
-    args = parser.parse_args(argv)
-    return command_open(args)
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    return bool(opened)
