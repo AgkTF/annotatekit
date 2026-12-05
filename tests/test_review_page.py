@@ -459,6 +459,32 @@ class FileRulesTest(unittest.TestCase):
         self.assertIn("files-check: all passed", output)
 
 
+def missing_for_layout_check():
+    """What layout-check.mjs needs and this machine lacks, or None. It imports Playwright from the global folder."""
+    for tool in ("node", "npm"):
+        if not shutil.which(tool):
+            return f"{tool} is not installed"
+    root = subprocess.run([shutil.which("npm"), "root", "-g"], capture_output=True, text=True, timeout=60)
+    playwright = Path(root.stdout.strip()) / "playwright" / "index.js"
+    if root.returncode != 0 or not playwright.is_file():
+        return f"Playwright is not installed globally ({playwright} not found)"
+    return None
+
+
+class LayoutCheckTest(unittest.TestCase):
+    def test_layout_hooks_run_in_a_browser(self):
+        missing = missing_for_layout_check()
+        if missing:
+            self.skipTest(missing)
+        done = subprocess.run([shutil.which("node"), str(SKILL / "tests" / "layout-check.mjs")],
+                              capture_output=True, text=True, timeout=120)
+        output = done.stdout + done.stderr
+        self.assertEqual(done.returncode, 0, output)
+        lines = output.splitlines()
+        self.assertTrue(any(line.startswith("PASS ") for line in lines), output)
+        self.assertFalse([line for line in lines if line.startswith("FAIL ")], output)
+
+
 def git(directory, *args):
     subprocess.run(["git", "-C", str(directory), *args], check=True, capture_output=True)
 
