@@ -1,35 +1,12 @@
-// Headless check of the file viewer rules under gjs, node, deno, or bun (no DOM).
-// Usage: <runtime> review-page/tests/files-check.js <assets dir>
-// (gjs: `gjs files-check.js ...`; node: `node files-check.js ...`; deno: `deno run -A files-check.js ...`)
-// It loads logic.js and files.js, and checks the reference parsing, the short names, the card lines, the tabs,
-// the reference stepper, the languages, and the split of highlighted HTML into lines.
-const decoder = new TextDecoder('utf-8');
-let ARGS, read, print, exit;
-if (typeof imports !== 'undefined' && imports.gi) { // gjs
-  imports.gi.versions.GLib = '2.0';
-  const { GLib } = imports.gi;
-  ARGS = ARGV;
-  read = (path) => decoder.decode(GLib.file_get_contents(path)[1]);
-  print = globalThis.print;
-  exit = (code) => imports.system.exit(code);
-} else if (typeof Deno !== 'undefined') {
-  ARGS = Deno.args;
-  read = (path) => Deno.readTextFileSync(path);
-  print = (text) => console.log(text);
-  exit = (code) => Deno.exit(code);
-} else { // node, bun
-  const fs = require('fs');
-  ARGS = process.argv.slice(2);
-  read = (path) => fs.readFileSync(path, 'utf-8');
-  print = (text) => console.log(text);
-  exit = (code) => process.exit(code);
-}
-const assets = ARGS[0];
+// Headless check of the file viewer rules with node (no DOM).
+// Usage: node tests/files-check.mjs
+// It imports plugins/file-viewer/rules.js, and checks the reference parsing, the short names, the
+// card lines, the tabs, the reference stepper, the languages, and the split of highlighted HTML
+// into lines.
+import { readFileSync } from 'node:fs';
+import * as F from '../annotatekit/web/plugins/file-viewer/rules.js';
 
-globalThis.window = globalThis;
-(0, eval)(read(assets + '/logic.js'));
-(0, eval)(read(assets + '/files.js'));
-const F = globalThis.ReviewFiles;
+const print = (text) => console.log(text);
 let failures = 0;
 const fail = (message) => { failures += 1; print('FAIL ' + message); };
 const expectEqual = (label, got, want) => {
@@ -131,8 +108,9 @@ expectEqual('card empty file', F.cardLines(0, { start: 3, end: 3 }), { from: 1, 
   expectEqual('same line: document order', F.stepOrder([{ start: 5, end: 5 }, { start: 5, end: 5 }]), [0, 1]);
 }
 
-// 7. Languages: from the extension, only the languages that code.js registers.
-const registered = (read(assets + '/code.js').match(/^const languages = \{([^}]+)\}/m) || [])[1].split(',')
+// 7. Languages: from the extension, only the languages that the highlight plugin registers.
+const plugin = new URL('../annotatekit/web/plugins/highlight/index.js', import.meta.url);
+const registered = (readFileSync(plugin, 'utf-8').match(/^const languages = \{([^}]+)\}/m) || [])[1].split(',')
   .map((name) => name.trim()).filter(Boolean);
 for (const [path, want] of [['a/b.py', 'python'], ['x.JS', 'javascript'], ['x.mjs', 'javascript'], ['x.ts', 'typescript'],
   ['x.md', 'markdown'], ['x.sh', 'bash'], ['x.json', 'json'], ['x.html', 'xml'], ['x.yml', 'yaml'], ['x.toml', 'ini'],
@@ -143,7 +121,7 @@ for (const [path, want] of [['a/b.py', 'python'], ['x.JS', 'javascript'], ['x.mj
 for (const ext of ['js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx', 'py', 'css', 'md', 'markdown', 'sh', 'bash', 'zsh',
   'json', 'html', 'htm', 'xml', 'svg', 'yml', 'yaml', 'sql', 'ini', 'cfg', 'toml', 'cs', 'diff', 'patch']) {
   const name = F.language('f.' + ext);
-  if (!registered.includes(name)) fail('language ' + name + ' for .' + ext + ' is not registered in code.js');
+  if (!registered.includes(name)) fail('language ' + name + ' for .' + ext + ' is not registered in the highlight plugin');
 }
 
 // 8. Highlighted HTML splits into whole lines: a span open at a line end closes and opens again.
@@ -166,6 +144,6 @@ expectEqual('empty file', F.highlightLines('', 'plaintext', null), ['']);
 
 if (failures) {
   print(failures + ' failure(s)');
-  exit(1);
+  process.exit(1);
 }
 print('files-check: all passed');

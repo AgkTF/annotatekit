@@ -31,3 +31,9 @@ Text before the code.
     indented = "code"
 
 Text after the code.
+
+## Groups
+
+A paragraph in a group.
+
+- An item in a group.

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-/* Check of the layout hooks in a real browser. It serves tests/layout-probe/plan.md with the probe
-   layout (tests/layout-probe/serve.py), drives the page with Playwright, and prints PASS or FAIL
-   for each check. Exit 0 when all pass, 1 otherwise.
+/* Check of the layout hooks, the plugins, and the default host in a real browser. It serves
+   tests/layout-probe/plan.md with the probe host (tests/layout-probe/serve.py), drives the page with
+   Playwright, and prints PASS or FAIL for each check. Then it serves the same file with the
+   engine's default host.js. Exit 0 when all pass, 1 otherwise.
 
-   Usage: node review-page/tests/layout-check.mjs
+   Usage: node tests/layout-check.mjs
    Needs python3, and Playwright installed with `npm install -g playwright` and its Chromium. */
 import { execSync, spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -29,32 +30,43 @@ function check(name, ok, detail) {
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (!ok && detail !== undefined ? ' — ' + JSON.stringify(detail) : ''));
 }
 
-const server = spawn('python3', [join(probe, 'serve.py'), join(probe, 'plan.md')], {
-  env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
-  stdio: ['ignore', 'pipe', 'inherit'],
-});
-let output = '';
-const exited = new Promise((resolve) => server.on('exit', resolve));
-const url = await new Promise((resolve, reject) => {
-  server.stdout.on('data', (chunk) => {
-    output += chunk;
-    const match = output.match(/^Review page: (\S+)$/m);
-    if (match) resolve(match[1]);
+// Start serve.py; resolve its URL, and keep its output and its exit.
+async function serve(...args) {
+  const server = spawn('python3', [join(probe, 'serve.py'), join(probe, 'plan.md'), ...args], {
+    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+    stdio: ['ignore', 'pipe', 'inherit'],
   });
-  server.on('exit', () => reject(new Error('serve.py exited before it printed the URL')));
-});
+  const run = { server, output: '' };
+  run.exited = new Promise((resolve) => server.on('exit', resolve));
+  run.url = await new Promise((resolve, reject) => {
+    server.stdout.on('data', (chunk) => {
+      run.output += chunk;
+      const match = run.output.match(/^Review page: (\S+)$/m);
+      if (match) resolve(match[1]);
+    });
+    server.on('exit', () => reject(new Error('serve.py exited before it printed the URL')));
+  });
+  return run;
+}
 
-const browser = await playwright.chromium.launch();
-try {
+// A page that collects its errors: uncaught ones and console.error.
+async function openPage(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors = [];
   page.on('pageerror', (error) => errors.push(String(error)));
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
   await page.goto(url);
-  await page.waitForFunction(() => (window.ReviewLayoutLog || []).some((entry) => entry.hook === 'ready'));
+  return { page, errors };
+}
+
+const probeRun = await serve();
+const browser = await playwright.chromium.launch();
+try {
+  const { page, errors } = await openPage(browser, probeRun.url);
+  await page.waitForFunction(() => (window.probeLog || []).some((entry) => entry.hook === 'ready'));
 
   // Take the log entries since the last call.
-  const take = () => page.evaluate(() => window.ReviewLayoutLog.splice(0));
+  const take = () => page.evaluate(() => window.probeLog.splice(0));
   const hooks = (entries, name) => entries.filter((entry) => entry.hook === name);
   const focusInNote = () => page.evaluate(() => document.activeElement.classList.contains('note-field'));
   const clickAnchor = (section, kind) => page.evaluate(([id, name]) => {
@@ -72,23 +84,71 @@ try {
       && entries.findIndex((entry) => entry.hook === 'refresh') < entries.findIndex((entry) => entry.hook === 'ready'));
   check('ready gives { boxes, doc, model, openNote, closeNote, refresh, submit, isSent }',
     JSON.stringify(ready[0].types) === JSON.stringify(READY_API), ready[0].types);
-  check('ready: two boxes, the version, and not sent', ready[0].boxes === 2 && /^[0-9a-f]{12}$/.test(ready[0].version) && ready[0].sent === false, ready[0]);
+  check('ready: three boxes, the version, and not sent', ready[0].boxes === 3 && /^[0-9a-f]{12}$/.test(ready[0].version) && ready[0].sent === false, ready[0]);
+
+  // The plugins: each member is called, in its place.
+  const plugin = await page.evaluate(() => window.probePlugin.slice());
+  const members = (name) => plugin.filter((entry) => entry.member === name);
+  check('plugin kind gets the intro and the document, and names the app bar',
+    members('kind').length === 1 && members('kind')[0].h1 === 'Plan: layout probe' && members('kind')[0].file === 'plan.md'
+      && await page.evaluate(() => document.getElementById('kind-tag').textContent === 'Probe'
+        && document.getElementById('kind-tag').className === 'kind-tag tone-info'), plugin);
+  check('plugin masthead gets the kind; with no value the page builds its plain header card',
+    members('masthead').length === 1 && members('masthead')[0].kind === 'Probe'
+      && await page.evaluate(() => document.querySelector('.masthead .mast-kind').textContent === 'Probe'
+        && document.querySelectorAll('.masthead .meta-row').length === 2 && !document.querySelector('.masthead .pill')), plugin);
+  check('plugin sectionBody is called for each section',
+    JSON.stringify(members('sectionBody').map((entry) => entry.heading)) === JSON.stringify(['Blocks', 'Second section', 'Groups']), plugin);
+  check('plugin code is called after the highlight plugin, for each code block',
+    members('code').length === 2 && members('code')[0].language === 'python' && members('code')[0].highlighted
+      && members('code')[1].language === 'text', members('code'));
+  check('plugin decorate runs after the anchors', members('decorate').length >= 3
+    && members('decorate').some((entry) => entry.anchored > 0), members('decorate'));
+  check('plugin ready runs before layout ready', members('ready').length === 1 && members('ready')[0].boxes === 3
+    && members('ready')[0].layoutReady === false, members('ready'));
+  check('plugin styles load after layout.css', await page.evaluate(() => {
+    const hrefs = Array.from(document.querySelectorAll('link[rel=stylesheet]')).map((link) => link.getAttribute('href'));
+    return JSON.stringify(hrefs) === JSON.stringify(['page.css', 'layout.css', 'probe.css'])
+      && getComputedStyle(document.querySelector('.probe-label')).color === 'rgb(1, 2, 3)';
+  }));
+  check('host text sets the reply lead', await page.evaluate(() => document.querySelector('.reply-lead').textContent === 'Probe lead.'));
+  check('host actions build the buttons', await page.evaluate(() => {
+    const buttons = Array.from(document.querySelectorAll('#buttons button')).map((node) => node.id + ':' + node.className);
+    return JSON.stringify(buttons) === JSON.stringify(['general-jump:btn btn-ghost', 'approve:btn btn-approve'])
+      && !document.getElementById('approve').disabled;
+  }));
+
+  // A group: an anchor at the top level of a group body gets a button, and a quote leaves out chrome.
+  const group = await page.evaluate(() => {
+    const body = document.querySelector('#s3 [data-group-body]');
+    const paragraph = body.querySelector(':scope > p');
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector('#s3 .section-body'));
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    return { paragraphButton: !!paragraph.querySelector('.abtn'), anchorBlock: paragraph.classList.contains('anchor-block') };
+  });
+  check('a paragraph at the top level of a group body gets a button', group.paragraphButton && group.anchorBlock, group);
+  await page.evaluate(() => document.querySelector('.sel-btn').click());
+  entries = await take();
+  const groupQuote = hooks(entries, 'place')[0];
+  const quoteText = await page.evaluate(() => window.probeApi.model.list(2)[0].anchor.text);
+  check('a quote leaves out data-chrome text', groupQuote && groupQuote.kind === 'quote' && !quoteText.includes('LABEL')
+    && quoteText.startsWith('A paragraph in a group.'), quoteText);
+  await page.keyboard.press('Escape');
+  await take();
 
   // A ready hook that throws is logged, and the page stays built.
-  const second = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  const secondErrors = [];
-  second.on('pageerror', (error) => secondErrors.push(String(error)));
-  second.on('console', (message) => { if (message.type() === 'error') secondErrors.push(message.text()); });
-  await second.goto(url + '#throw=ready');
-  await second.waitForFunction(() => window.ReviewLayoutLog.some((entry) => entry.hook === 'ready'));
-  const built = await second.evaluate(() => ({
+  const second = await openPage(browser, probeRun.url + '#throw=ready');
+  await second.page.waitForFunction(() => window.probeLog.some((entry) => entry.hook === 'ready'));
+  const built = await second.page.evaluate(() => ({
     statusHidden: document.getElementById('status').hidden,
     fileName: document.getElementById('file-name').textContent,
   }));
   check('a ready hook that throws is logged, and the page stays built',
-    built.statusHidden && built.fileName === 'plan.md' && secondErrors.length === 1
-      && secondErrors[0].includes('ReviewLayout.ready failed'), { built, secondErrors });
-  await second.close();
+    built.statusHidden && built.fileName === 'plan.md' && second.errors.length === 1
+      && second.errors[0].includes('layout.ready failed'), { built, errors: second.errors });
+  await second.page.close();
 
   // Each block kind: place and open get the comment, with a target element and a range inside it.
   for (const kind of ['paragraph', 'item', 'row', 'code', 'heading', 'blockquote']) {
@@ -141,7 +201,7 @@ try {
 
   // The comment order: document order, the code block before a quote inside it.
   const order = await page.evaluate(() => ({
-    model: window.ReviewLayoutApi.model.list(0).map((comment) => comment.anchor.kind),
+    model: window.probeApi.model.list(0).map((comment) => comment.anchor.kind),
     cards: Array.from(document.querySelectorAll('#s1-notes .note-quote')).map((node) => node.className.match(/kind-(\w+)/)[1]),
   }));
   const expected = ['paragraph', 'item', 'row', 'code', 'quote', 'heading', 'blockquote'];
@@ -161,17 +221,17 @@ try {
       && entries.findIndex((entry) => entry.hook === 'close') < entries.findIndex((entry) => entry.hook === 'remove'), entries);
 
   // A hook that returns true replaces the page's step.
-  await page.evaluate(() => { window.ReviewLayoutProbe.replace = { place: true, open: true }; });
+  await page.evaluate(() => { window.probeControl.replace = { place: true, open: true }; });
   await clickAnchor('s2', 'paragraph');
   const replaced = await page.evaluate(() => {
-    const comment = window.ReviewLayoutApi.model.list(1).find((item) => item.anchor);
+    const comment = window.probeApi.model.list(1).find((item) => item.anchor);
     const result = {
       inLane: document.getElementById('probe-lane').contains(comment.view.card),
       inNotes: document.getElementById('s2-notes').contains(comment.view.card),
       focus: document.activeElement === comment.view.area,
     };
-    window.ReviewLayoutProbe.replace = {};
-    window.ReviewLayoutApi.closeNote(comment, false);
+    window.probeControl.replace = {};
+    window.probeApi.closeNote(comment, false);
     return result;
   });
   check('place returning true: the layout placed the card, not the page', replaced.inLane && !replaced.inNotes, replaced);
@@ -180,30 +240,76 @@ try {
 
   // sent: the page answer, after the reply. The refresh and sent hooks throw: the page still
   // shows the reply as sent, and logs each error.
-  await page.evaluate(() => { window.ReviewLayoutProbe.throws = new Set(['refresh', 'sent']); });
+  await page.evaluate(() => { window.probeControl.throws = new Set(['refresh', 'sent']); });
   await page.click('#approve');
-  await page.waitForFunction(() => window.ReviewLayoutLog.some((entry) => entry.hook === 'sent'));
+  await page.waitForFunction(() => window.probeLog.some((entry) => entry.hook === 'sent'));
   entries = await take();
   const sent = hooks(entries, 'sent')[0];
   check('sent gets the page answer', sent.answer.ok === true && sent.answer.decision === 'APPROVED', sent.answer);
   const shown = await page.evaluate(() => ({
     sentTag: !document.getElementById('sent').hidden,
     message: document.getElementById('bar-msg').textContent,
+    receipt: Array.from(document.querySelectorAll('#receipt p')).map((node) => node.className + ':' + node.textContent),
+    tone: document.getElementById('receipt').className,
   }));
   check('hooks that throw after the reply do not turn it into a failed submit',
-    shown.sentTag && shown.message.startsWith('Reply sent') && !shown.message.includes('stay on this page'), shown);
-  const hookErrors = errors.filter((text) => /ReviewLayout\.(refresh|sent) failed/.test(text));
+    shown.sentTag && shown.message === 'Probe bar.' && !shown.message.includes('stay on this page'), shown);
+  check('plugin receipt gives the tone, the lines, and the bar message', shown.tone === 'receipt tone-warning'
+    && JSON.stringify(shown.receipt) === JSON.stringify([':Probe receipt.', 'warn:Probe warning.']), shown);
+  const hookErrors = errors.filter((text) => /layout\.(refresh|sent) failed/.test(text));
   check('each hook that throws is logged with console.error',
-    hookErrors.some((text) => text.includes('ReviewLayout.sent failed'))
-      && hookErrors.some((text) => text.includes('ReviewLayout.refresh failed')), errors);
+    hookErrors.some((text) => text.includes('layout.sent failed'))
+      && hookErrors.some((text) => text.includes('layout.refresh failed')), errors);
   errors.splice(0, errors.length, ...errors.filter((text) => !hookErrors.includes(text)));
-  check('isSent() is true after the reply', await page.evaluate(() => window.ReviewLayoutApi.isSent()));
-  await exited;
-  check('the reply keeps the review-page format', /^Decision: APPROVED$/m.test(output)
-    && /^4\. Section "Blocks", code "def probe\(\):/m.test(output) && /quote "probe" \(line \d+\)/.test(output), output);
+  check('isSent() is true after the reply', await page.evaluate(() => window.probeApi.isSent()));
+  await probeRun.exited;
+  check('the reply has the fields of the action and the comments in page order', /^Decision: APPROVED$/m.test(probeRun.output)
+    && /^4\. Section "Blocks", code "def probe\(\):/m.test(probeRun.output) && /quote "probe" \(line \d+\)/.test(probeRun.output), probeRun.output);
   check('the browser shows no error', errors.length === 0, errors);
+  await page.close();
+
+  // The default host: no plugin, a plain header card, and one Send button.
+  const plainRun = await serve('--plain');
+  const plain = await openPage(browser, plainRun.url);
+  await plain.page.waitForFunction(() => document.getElementById('status').hidden);
+  const view = await plain.page.evaluate(() => ({
+    kind: document.getElementById('kind-tag').textContent,
+    mastKind: document.querySelector('.masthead .mast-kind').textContent,
+    title: document.querySelector('.masthead .mast-title').textContent,
+    meta: Array.from(document.querySelectorAll('.masthead .meta-row')).map((row) => row.textContent),
+    plainHeader: !document.querySelector('.masthead .pill, .masthead .facts, .masthead .is-warning'),
+    buttons: Array.from(document.querySelectorAll('#buttons button')).map((node) => node.id + ':' + node.className + ':' + node.textContent),
+    sendDisabled: document.getElementById('send').disabled,
+    highlighted: document.querySelectorAll('code.hljs').length,
+    links: Array.from(document.querySelectorAll('link[rel=stylesheet]')).map((link) => link.getAttribute('href')),
+    lead: document.querySelector('.reply-lead').textContent,
+  }));
+  check('default host: a plain header card', view.kind === 'Document' && view.mastKind === 'Document'
+    && view.title === 'Plan: layout probe' && view.plainHeader
+    && JSON.stringify(view.meta) === JSON.stringify(['Statusdraft', 'Branchfeat/layout-probe']), view);
+  check('default host: one Send button, disabled with no comment', JSON.stringify(view.buttons)
+    === JSON.stringify(['general-jump:btn btn-ghost:General comment', 'send:btn btn-send:Send']) && view.sendDisabled, view);
+  check('default host: no plugin styles and no syntax colors', view.highlighted === 0
+    && JSON.stringify(view.links) === JSON.stringify(['page.css', 'layout.css']), view);
+  check('default host: the default reply lead', view.lead === 'Your section comments and this general comment go with your reply.', view);
+  await plain.page.fill('#general', 'A general comment.');
+  const enabled = await plain.page.evaluate(() => !document.getElementById('send').disabled);
+  check('default host: Send is enabled by a comment', enabled);
+  await plain.page.click('#send');
+  await plain.page.waitForFunction(() => !document.getElementById('sent').hidden);
+  const receipt = await plain.page.evaluate(() => ({
+    lines: Array.from(document.querySelectorAll('#receipt p')).map((node) => node.textContent),
+    bar: document.getElementById('bar-msg').textContent,
+  }));
+  check('default host: the default receipt names the target', JSON.stringify(receipt.lines) === JSON.stringify([
+    'Sent to the agent that waits for this page.', 'You can close this tab.'])
+    && receipt.bar === 'Reply sent to the agent that waits for this page. You can close this tab.', receipt);
+  await plainRun.exited;
+  check('default host: the reply has no decision field and the general comment', /^Decision: SENT$/m.test(plainRun.output)
+    && /^1\. General: A general comment\.$/m.test(plainRun.output), plainRun.output);
+  check('default host: the browser shows no error', plain.errors.length === 0, plain.errors);
 } finally {
   await browser.close();
-  server.kill();
+  probeRun.server.kill();
 }
 process.exit(failed ? 1 : 0);

@@ -1,38 +1,17 @@
-// Headless check of the page logic under gjs, node, deno, or bun (no DOM).
-// Usage: <runtime> review-page/tests/render-check.js <assets dir> <markdown file>...
-// (gjs: `gjs render-check.js ...`; node: `node render-check.js ...`; deno: `deno run -A render-check.js ...`)
-// It loads marked and logic.js, splits each file, renders each part, and checks the result. It also
-// checks the semantic components: the kind, the metadata, the risk tier, and the focus lanes.
-// It cannot check CSS, layout, or the DOM code of page.js.
-const decoder = new TextDecoder('utf-8');
-let ARGS, read, print, exit;
-if (typeof imports !== 'undefined' && imports.gi) { // gjs
-  imports.gi.versions.GLib = '2.0';
-  const { GLib } = imports.gi;
-  ARGS = ARGV;
-  read = (path) => decoder.decode(GLib.file_get_contents(path)[1]);
-  print = globalThis.print;
-  exit = (code) => imports.system.exit(code);
-} else if (typeof Deno !== 'undefined') {
-  ARGS = Deno.args;
-  read = (path) => Deno.readTextFileSync(path);
-  print = (text) => console.log(text);
-  exit = (code) => Deno.exit(code);
-} else { // node, bun
-  const fs = require('fs');
-  ARGS = process.argv.slice(2);
-  read = (path) => fs.readFileSync(path, 'utf-8');
-  print = (text) => console.log(text);
-  exit = (code) => process.exit(code);
-}
-const assets = ARGS[0];
-const files = ARGS.slice(1);
+// Headless check of the renderer with node (no DOM).
+// Usage: node tests/render-check.mjs [<markdown file>...]
+// It imports marked, core/render.js, and core/anchors.js, splits each file, renders each part, and
+// checks the result: no raw HTML, the sections, the tables, the code blocks, and the source line
+// of each block. It cannot check CSS, layout, or the DOM code of view/page.js.
+import { readFileSync } from 'node:fs';
+import * as markedModule from '../annotatekit/web/vendor/marked.esm.js';
+import * as logic from '../annotatekit/web/core/render.js';
+import { anchorText } from '../annotatekit/web/core/anchors.js';
 
-globalThis.window = globalThis;
-(0, eval)(read(assets + '/marked.umd.js'));
-(0, eval)(read(assets + '/logic.js'));
-const logic = globalThis.ReviewLogic;
-const marked = logic.configure(globalThis.marked);
+const read = (path) => readFileSync(path, 'utf-8');
+const print = (text) => console.log(text);
+const files = process.argv.slice(2);
+const marked = logic.configure(markedModule);
 let failures = 0;
 const fail = (message) => { failures += 1; print('FAIL ' + message); };
 
@@ -55,43 +34,19 @@ const metaIntro = logic.readIntro(metaParts.intro);
 if (metaIntro.meta.length !== 2) fail('metadata list not read: ' + JSON.stringify(metaIntro.meta));
 const metaHtml = metaIntro.meta.map((f) => marked.parseInline(f.value)).join(' ') + marked.parseInline(metaIntro.h1);
 if (/<img|<b |onerror=|onclick=/i.test(metaHtml.replace(/&lt;[^]*?&gt;/g, ''))) fail('raw HTML in metadata: ' + metaHtml);
-if (logic.docKind(metaIntro.h1).kind !== 'plan') fail('plan not detected');
+if (metaIntro.h1 !== 'Plan: <b onclick="x()">T</b>') fail('h1 not read: ' + metaIntro.h1);
 
-// Semantic helpers.
 const expectEqual = (label, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) fail(label + ': got ' + JSON.stringify(got) + ', want ' + JSON.stringify(want)); };
-expectEqual('kind packet', logic.docKind('Review packet: X').kind, 'packet');
-expectEqual('kind generic', logic.docKind('Notes').kind, 'generic');
-expectEqual('status', logic.statusTone('approved 2026-11-13 at bd88183'), { tone: 'success', label: 'Approved', rest: '2026-11-13 at bd88183' });
-expectEqual('status unknown', logic.statusTone('parked until May').tone, 'neutral');
-expectEqual('result passed', logic.resultTone('passed: 32 tests'), { tone: 'success', label: 'Passed', length: 6 });
-expectEqual('result not run', logic.resultTone('not run: exit 3').tone, 'neutral');
-expectEqual('result after merge', logic.resultTone('after merge').tone, 'warning');
-expectEqual('result failed', logic.resultTone('Failed (exit 1)').tone, 'danger');
-expectEqual('result free text', logic.resultTone('see the log'), null);
-expectEqual('chip', ['planned', 'not in plan', 'in branch', 'proposed', 'main'].map(logic.chipTone), ['success', 'warning', 'info', 'accent', null]);
-expectEqual('tier', logic.riskTier(marked.lexer('B: no contract.')).tier, 'B');
-expectEqual('no tier', logic.riskTier(marked.lexer('Because of the contract.')), null);
-expectEqual('tier forms', ['A by the rule: x', 'B (no contract): x', 'Tier C. x', '**B**: x'].map((t) => logic.riskTier(marked.lexer(t)).tier), ['A', 'B', 'C', 'B']);
-expectEqual('tier text', logic.riskTier(marked.lexer('B: no contract.')).text, 'no contract.');
-expectEqual('warning', ['None. The worktree is clean.', 'none.', 'No warnings.', 'n/a', 'installed on 2026-11-13.', 'The review reviewed 5478831.', 'Nonexistent file'].map(logic.isRealWarning), [false, false, false, false, true, true, true]);
-const lanes = logic.splitLanes(marked.lexer('### Read every line\n- None.\n\n### Tests\n- a\n- b\n'));
-expectEqual('lanes', lanes.lanes.map((l) => [l.heading, l.count, l.tone]), [['Read every line', 0, 'danger'], ['Tests', 2, 'success']]);
-
-// The revisions fact counts "###" headings and "R<n>" items. Other list items do not count.
-const revisionCount = (markdown) => {
-  const fact = logic.documentFacts(logic.splitDocument(marked, markdown).sections).find((f) => /^revisions?$/.test(f.label));
-  return fact ? fact.value : null;
-};
-expectEqual('revisions items', revisionCount('## Revisions\n\n- R1 2026-11-14: a\n- R2 2026-11-15: b\n'), '2');
-expectEqual('revisions headings', revisionCount('## Revisions\n\n### R1\ntext\n\n### R2\ntext\n'), '2');
-expectEqual('revisions plain items', revisionCount('## Revisions\n\n### R1\n- a\n- b\n'), '1');
-expectEqual('revisions none', revisionCount('## Revisions\n\n- None.\n'), null);
+expectEqual('reading minutes', [logic.readingMinutes(''), logic.readingMinutes('word '.repeat(460))], [1, 2]);
+expectEqual('first h1', logic.firstH1(marked, 'Text\n\n# Title *x*\n\n# Second\n'), 'Title *x*');
+expectEqual('intro fields', logic.readIntro(marked.lexer('# T\n\n- Status: draft\n- Branch: `b`\n\nText.\n')).meta,
+  [{ key: 'Status', value: 'draft' }, { key: 'Branch', value: '`b`' }]);
 
 // Anchor text: one line, at most 200 characters and "…".
-expectEqual('anchor text', logic.anchorText('  a\n\tb   c '), 'a b c');
-expectEqual('anchor clip', logic.anchorText('x'.repeat(250)), 'x'.repeat(200) + '…');
-expectEqual('anchor 200', logic.anchorText('x'.repeat(200)), 'x'.repeat(200));
-expectEqual('anchor code points', Array.from(logic.anchorText('😀'.repeat(201))).length, 201);
+expectEqual('anchor text', anchorText('  a\n\tb   c '), 'a b c');
+expectEqual('anchor clip', anchorText('x'.repeat(250)), 'x'.repeat(200) + '…');
+expectEqual('anchor 200', anchorText('x'.repeat(200)), 'x'.repeat(200));
+expectEqual('anchor code points', Array.from(anchorText('😀'.repeat(201))).length, 201);
 
 // Source lines of list items, table rows, paragraphs, code blocks, sub-headings, and blockquotes.
 const linesOf = (source) => {
@@ -236,31 +191,6 @@ for (const path of files) {
     const fences = Math.floor((source.match(/^ {0,3}(```|~~~)/gm) || []).length / 2) + indented;
     const pres = (html.match(/<pre[ >]/g) || []).length;
     if (fences !== pres) { ok = false; fail(path + ': ' + fences + ' code blocks in the file, ' + pres + ' rendered'); }
-    // Semantic components: the kind, the metadata, the risk tier, the focus lanes, the results.
-    const intro = logic.readIntro(parts.intro);
-    const kind = logic.docKind(intro.h1);
-    const prefix = /^# Plan:/m.test(source) ? 'plan' : /^# Review packet:/m.test(source) ? 'packet' : 'generic';
-    if (kind.kind !== prefix) { ok = false; fail(path + ': kind ' + kind.kind + ', expected ' + prefix); }
-    if (kind.kind !== 'generic' && intro.meta.length < 3) { ok = false; fail(path + ': only ' + intro.meta.length + ' metadata fields'); }
-    let tier = '-';
-    let laneText = '-';
-    for (const section of parts.sections) {
-      const role = logic.sectionRole(section.heading);
-      if (role === 'risk') {
-        const found = logic.riskTier(section.tokens);
-        if (!found) { ok = false; fail(path + ': no risk tier letter in "' + section.heading + '"'); } else tier = found.tier;
-      }
-      if (role === 'focus') {
-        const split = logic.splitLanes(section.tokens);
-        const h3 = section.tokens.filter((t) => t.type === 'heading' && t.depth === 3).length;
-        if (split.lanes.length !== h3 || !h3) { ok = false; fail(path + ': ' + split.lanes.length + ' lanes for ' + h3 + ' groups'); }
-        laneText = split.lanes.map((l) => l.count).join('/');
-      }
-    }
-    const warning = intro.meta.find((f) => /^warning/i.test(f.key));
-    const warnText = warning ? (logic.isRealWarning(warning.value) ? ' warning=real' : ' warning=none') : '';
-    const facts = logic.documentFacts(parts.sections).map((f) => f.value + ' ' + f.label).join(', ');
-    print((ok ? 'ok   ' : 'BAD  ') + path.split('/').slice(-3).join('/') + '  kind=' + kind.kind + ' meta=' + intro.meta.length + ' tier=' + tier + ' lanes=' + laneText + warnText + (facts ? '  [' + facts + ']' : ''));
     print((ok ? 'ok   ' : 'BAD  ') + path.split('/').slice(-3).join('/') + '  sections=' + got.length + ' tables=' + rendered + ' code=' + pres);
     const before = failures;
     const anchors = checkSourceLines(path, source, parts.tokens);
@@ -270,4 +200,4 @@ for (const path of files) {
   }
 }
 print(failures ? failures + ' failure(s)' : 'all checks passed');
-exit(failures ? 1 : 0);
+process.exit(failures ? 1 : 0);
