@@ -74,6 +74,22 @@ try {
     JSON.stringify(ready[0].types) === JSON.stringify(READY_API), ready[0].types);
   check('ready: two boxes, the version, and not sent', ready[0].boxes === 2 && /^[0-9a-f]{12}$/.test(ready[0].version) && ready[0].sent === false, ready[0]);
 
+  // A ready hook that throws is logged, and the page stays built.
+  const second = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const secondErrors = [];
+  second.on('pageerror', (error) => secondErrors.push(String(error)));
+  second.on('console', (message) => { if (message.type() === 'error') secondErrors.push(message.text()); });
+  await second.goto(url + '#throw=ready');
+  await second.waitForFunction(() => window.ReviewLayoutLog.some((entry) => entry.hook === 'ready'));
+  const built = await second.evaluate(() => ({
+    statusHidden: document.getElementById('status').hidden,
+    fileName: document.getElementById('file-name').textContent,
+  }));
+  check('a ready hook that throws is logged, and the page stays built',
+    built.statusHidden && built.fileName === 'plan.md' && secondErrors.length === 1
+      && secondErrors[0].includes('ReviewLayout.ready failed'), { built, secondErrors });
+  await second.close();
+
   // Each block kind: place and open get the comment, with a target element and a range inside it.
   for (const kind of ['paragraph', 'item', 'row', 'code', 'heading', 'blockquote']) {
     await clickAnchor('s1', kind);
@@ -162,12 +178,25 @@ try {
   check('open returning true: the page does not move the focus', !replaced.focus, replaced);
   await take();
 
-  // sent: the page answer, after the reply.
+  // sent: the page answer, after the reply. The refresh and sent hooks throw: the page still
+  // shows the reply as sent, and logs each error.
+  await page.evaluate(() => { window.ReviewLayoutProbe.throws = new Set(['refresh', 'sent']); });
   await page.click('#approve');
   await page.waitForFunction(() => window.ReviewLayoutLog.some((entry) => entry.hook === 'sent'));
   entries = await take();
   const sent = hooks(entries, 'sent')[0];
   check('sent gets the page answer', sent.answer.ok === true && sent.answer.decision === 'APPROVED', sent.answer);
+  const shown = await page.evaluate(() => ({
+    sentTag: !document.getElementById('sent').hidden,
+    message: document.getElementById('bar-msg').textContent,
+  }));
+  check('hooks that throw after the reply do not turn it into a failed submit',
+    shown.sentTag && shown.message.startsWith('Reply sent') && !shown.message.includes('stay on this page'), shown);
+  const hookErrors = errors.filter((text) => /ReviewLayout\.(refresh|sent) failed/.test(text));
+  check('each hook that throws is logged with console.error',
+    hookErrors.some((text) => text.includes('ReviewLayout.sent failed'))
+      && hookErrors.some((text) => text.includes('ReviewLayout.refresh failed')), errors);
+  errors.splice(0, errors.length, ...errors.filter((text) => !hookErrors.includes(text)));
   check('isSent() is true after the reply', await page.evaluate(() => window.ReviewLayoutApi.isSent()));
   await exited;
   check('the reply keeps the review-page format', /^Decision: APPROVED$/m.test(output)

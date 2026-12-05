@@ -177,9 +177,9 @@ node review-page/tests/layout-check.mjs
 
 The script serves `tests/layout-probe/plan.md` with `tests/layout-probe/serve.py`, which passes the
 `layout-probe` folder as the assets folder. The probe `layout.js` logs each hook call of
-`window.ReviewLayout`, with the comment and the geometry of its anchor. The script opens the page
-at 1440 px, comments on each block kind, on a quote in code, and on a section, and approves. Pass
-when each line is `PASS`:
+`window.ReviewLayout`, with the comment and the geometry of its anchor, and throws on demand. The
+script opens the page at 1440 px, comments on each block kind, on a quote in code, and on a
+section, and approves. Pass when each line is `PASS`:
 
 1. `ready` is called once, after a `refresh`, with
    `{ boxes, doc, model, openNote, closeNote, refresh, submit, isSent }`;
@@ -190,8 +190,11 @@ when each line is `PASS`:
    close of an empty comment;
 4. the comments keep document order, with the code block before a quote inside it;
 5. a `place` or `open` hook that returns `true` replaces the page's step;
-6. `sent` gets the page answer, the reply keeps the review-page format, and the browser shows no
-   error.
+6. a hook that throws is logged with `console.error`, and the page goes on: a `ready` that throws
+   leaves the page built, and a `refresh` or `sent` that throws during the submit leaves the page
+   at "Reply sent";
+7. `sent` gets the page answer, the reply keeps the review-page format, and the browser shows no
+   other error.
 
 Then open a plan with no host layout at 1440 px and at 820 px. Pass when the screenshots equal
 those of the last release.

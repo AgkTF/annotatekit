@@ -1,12 +1,15 @@
 /* A probe layout for tests/layout-check.mjs. It logs each hook call of window.ReviewLayout, with
    the comment and the geometry of its anchor, in window.ReviewLayoutLog. Set
    window.ReviewLayoutProbe.replace[name] = true to make a hook return true: `place` then puts the
-   card in a lane of its own, and `open` leaves the focus where it is. */
+   card in a lane of its own, and `open` leaves the focus where it is. Add a hook name to
+   window.ReviewLayoutProbe.throws, or to the URL as #throw=name,name, to make the hook throw after
+   it logs the call. */
 (function (root) {
   'use strict';
 
   const log = [];
-  const probe = { replace: {} };
+  const named = (location.hash.match(/throw=([\w,]+)/) || [])[1];
+  const probe = { replace: {}, throws: new Set(named ? named.split(',') : []) };
   root.ReviewLayoutLog = log;
   root.ReviewLayoutProbe = probe;
 
@@ -14,12 +17,16 @@
     return rect && { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
   }
 
+  function kindOf(comment) {
+    return comment.anchor ? comment.anchor.kind : null;
+  }
+
   function describe(comment) {
     const view = comment.view;
     const target = view.target;
     const entry = {
       section: view.box.index,
-      kind: comment.anchor ? comment.anchor.kind : null,
+      kind: kindOf(comment),
       line: comment.anchor ? comment.anchor.line || null : null,
       text: comment.text,
       hasCard: view.card instanceof HTMLElement,
@@ -36,6 +43,12 @@
     return entry;
   }
 
+  // Log one hook call, and throw when the probe asks for it.
+  function record(hook, entry) {
+    log.push({ hook, ...entry });
+    if (probe.throws.has(hook)) throw new Error('probe: ' + hook + ' throws');
+  }
+
   function lane() {
     let node = document.getElementById('probe-lane');
     if (!node) {
@@ -48,32 +61,32 @@
 
   root.ReviewLayout = {
     place(comment) {
-      log.push({ hook: 'place', ...describe(comment) });
+      record('place', describe(comment));
       if (!probe.replace.place) return undefined;
       lane().append(comment.view.card);
       return true;
     },
     open(comment) {
-      log.push({ hook: 'open', ...describe(comment) });
+      record('open', describe(comment));
       return probe.replace.open ? true : undefined;
     },
     close(comment, value) {
-      log.push({ hook: 'close', value, ...describe(comment) });
+      record('close', { value, ...describe(comment) });
     },
     remove(comment) {
-      log.push({ hook: 'remove', kind: comment.anchor ? comment.anchor.kind : null, cardConnected: comment.view.card.isConnected });
+      record('remove', { kind: kindOf(comment), cardConnected: comment.view.card.isConnected });
     },
     refresh() {
-      log.push({ hook: 'refresh' });
+      record('refresh', {});
     },
     sent(answer) {
-      log.push({ hook: 'sent', answer });
+      record('sent', { answer });
     },
     ready(api) {
       const types = {};
       Object.keys(api).forEach((key) => { types[key] = Array.isArray(api[key]) ? 'array' : typeof api[key]; });
-      log.push({ hook: 'ready', types, boxes: api.boxes.length, version: api.doc.version, sent: api.isSent() });
       root.ReviewLayoutApi = api;
+      record('ready', { types, boxes: api.boxes.length, version: api.doc.version, sent: api.isSent() });
     },
   };
 })(window);

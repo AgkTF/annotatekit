@@ -17,10 +17,17 @@
 
   // A host layout (layout.js, loaded before this file) through the optional hooks of
   // root.ReviewLayout: place, open, close, remove, refresh, sent, and ready. Without them the page
-  // keeps its own layout. A hook that returns true replaces the page's own step.
+  // keeps its own layout. Only place and open act on the return value: true replaces the page's
+  // own step. A hook that throws is logged, and the page goes on with its own step.
   function layout(name, ...args) {
     const hooks = root.ReviewLayout;
-    return hooks && typeof hooks[name] === 'function' ? hooks[name](...args) : undefined;
+    if (!hooks || typeof hooks[name] !== 'function') return undefined;
+    try {
+      return hooks[name](...args);
+    } catch (error) {
+      console.error('ReviewLayout.' + name + ' failed:', error);
+      return undefined;
+    }
   }
 
   function el(tag, className, text) {
