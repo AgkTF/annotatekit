@@ -217,8 +217,9 @@ class Review:
         # The page files: those of `assets`, a host's folder, then the default ones.
         folders = [ASSETS]
         if assets is not None:
+            # Path("") is Path("."): refuse an empty path in each form, not only the str "".
             folder = Path(assets).resolve()
-            if not os.fspath(assets) or not folder.is_dir():
+            if Path(assets) == Path("") or not folder.is_dir():
                 raise ValueError(f"The assets folder is not a directory: {os.fspath(assets)!r}")
             folders.insert(0, folder)
         self.static = static_files(folders)
