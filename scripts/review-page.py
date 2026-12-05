@@ -54,17 +54,22 @@ TYPES = {
 }
 
 
-def static_files():
-    """Map each URL path under the token to an asset file. Only these paths are served."""
-    files = {"": ("page.html", TYPES[".html"])}
-    for path in sorted(ASSETS.rglob("*")):
-        if path.is_file() and path.suffix in TYPES:
-            name = path.relative_to(ASSETS).as_posix()
-            files[name] = (name, TYPES[path.suffix])
+def static_files(folders):
+    """Map each URL path under the token to (file, content type). Only these paths are served.
+
+    The first folder that has a path wins, so a caller's folder before ASSETS replaces or adds
+    files. The empty path is page.html.
+    """
+    files = {}
+    for folder in reversed([Path(folder) for folder in folders]):
+        for path in sorted(folder.rglob("*")):
+            if path.is_file() and path.suffix in TYPES:
+                files[path.relative_to(folder).as_posix()] = (path, TYPES[path.suffix])
+    if "page.html" in files:
+        files[""] = files["page.html"]
     return files
 
 
-STATIC = static_files()
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; "
     "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -194,8 +199,11 @@ def parse_submission(payload):
 class Review:
     """The state of one review page: one file, one token, one reply."""
 
-    def __init__(self, path, deliver="stdout", title=None, hc_terminal=None, root=None, tracked=()):
+    def __init__(self, path, deliver="stdout", title=None, hc_terminal=None, root=None, tracked=(),
+                 assets=None):
         self.path = Path(path).resolve()
+        # The page files: those of `assets`, a library caller's folder, then the default ones.
+        self.static = static_files([assets, ASSETS] if assets is not None else [ASSETS])
         self.deliver = deliver
         self.title = title
         self.hc_terminal = hc_terminal
@@ -380,9 +388,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         rest = self.route()
         if rest is None:
             return
-        if rest in STATIC:
-            name, content_type = STATIC[rest]
-            self.send_body(200, content_type, (ASSETS / name).read_bytes())
+        if rest in self.review.static:
+            path, content_type = self.review.static[rest]
+            self.send_body(200, content_type, path.read_bytes())
         elif rest == "doc":
             try:
                 self.send_json(200, self.review.document())

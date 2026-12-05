@@ -196,6 +196,55 @@ class StaticAssetTest(ServerCase):
             self.assertEqual(request(run.base + path)[0], 404, path)
 
 
+class AssetsFolderTest(ServerCase):
+    """A library caller passes a folder whose files are served before the default assets."""
+
+    def folder(self, files):
+        directory = Path(tempfile.mkdtemp(prefix="review-page-assets-"))
+        self.addCleanup(shutil.rmtree, directory, True)
+        for name, text in files.items():
+            (directory / name).parent.mkdir(parents=True, exist_ok=True)
+            (directory / name).write_text(text)
+        return directory
+
+    def start_with(self, assets):
+        return self.start(review=lambda path: rp.Review(path, assets=assets))
+
+    def test_the_default_layout_files_are_served(self):
+        run = self.start()
+        for name, kind in (("layout.js", "text/javascript"), ("layout.css", "text/css")):
+            status, headers, _ = request(run.base + name)
+            self.assertEqual(status, 200, name)
+            self.assertTrue(headers["Content-Type"].startswith(kind), name)
+
+    def test_a_folder_file_replaces_a_default_and_adds_a_file(self):
+        assets = self.folder({"layout.js": "window.ReviewLayout = {};\n", "extra/pins.css": ".pin {}\n",
+                              "notes.txt": "not served\n"})
+        run = self.start_with(assets)
+        self.assertEqual(request(run.base + "layout.js")[2], b"window.ReviewLayout = {};\n")
+        status, headers, body = request(run.base + "extra/pins.css")
+        self.assertEqual((status, body), (200, b".pin {}\n"))
+        self.assertTrue(headers["Content-Type"].startswith("text/css"))
+        self.assertEqual(request(run.base + "notes.txt")[0], 404)
+        # The default files that the folder does not replace are still served.
+        for name in ("", "page.js", "page.css", "layout.css", "fonts/ibm-plex-sans-latin-400-normal.woff2"):
+            status, _, body = request(run.base + name)
+            self.assertEqual(status, 200, name)
+            self.assertEqual(body, (SKILL / "assets" / (name or "page.html")).read_bytes(), name)
+
+    def test_a_folder_page_replaces_the_page(self):
+        run = self.start_with(self.folder({"page.html": "<!doctype html><title>host</title>\n"}))
+        self.assertEqual(request(run.base)[2], b"<!doctype html><title>host</title>\n")
+
+    def test_two_servers_with_different_folders_serve_different_files(self):
+        first = self.start_with(self.folder({"layout.js": "// first\n"}))
+        second = self.start_with(self.folder({"layout.js": "// second\n"}))
+        plain = self.start()
+        self.assertEqual(request(first.base + "layout.js")[2], b"// first\n")
+        self.assertEqual(request(second.base + "layout.js")[2], b"// second\n")
+        self.assertEqual(request(plain.base + "layout.js")[2], (SKILL / "assets" / "layout.js").read_bytes())
+
+
 class TokenTest(ServerCase):
     def test_missing_and_wrong_token_get_403(self):
         run = self.start()
