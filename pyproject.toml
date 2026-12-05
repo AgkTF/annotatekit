@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "annotatekit"
+version = "0.1.0"
+description = "Show a Markdown file in the browser, collect comments on it, and hand on one reply."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.9"
+dependencies = []
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: JavaScript",
+]
+
+[project.urls]
+Repository = "https://github.com/AgkTF/annotatekit"
+
+[tool.setuptools]
+packages = ["annotatekit"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+annotatekit = ["web/**/*"]
