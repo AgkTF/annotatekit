@@ -782,6 +782,29 @@ class ComposeTest(ServerCase):
         self.assertEqual(run.submit({"decision": "approve"})[0], 413)
         self.assertFalse(run.review.finished.is_set())
 
+    def test_compose_refuses_a_body_with_a_reply_error(self):
+        class Strict(rp.Review):
+            def compose(self, payload):
+                raise rp.ReplyError(422, "Write the comment in English.")
+
+        run = self.start(review=Strict)
+        run.load()
+        status, _, body = run.submit({"decision": "approve"})
+        self.assertEqual((status, json.loads(body)), (422, {"ok": False, "error": "Write the comment in English."}))
+        self.assertFalse(run.review.finished.is_set())
+
+    def test_another_error_in_compose_is_not_reported_as_bad_json(self):
+        class Broken(rp.Review):
+            def compose(self, payload):
+                raise ValueError("a bug in the host")
+
+        run = self.start(review=Broken)
+        run.load()
+        # The server drops the request; the error is the host's, not the body's.
+        with unittest.mock.patch.object(rp.Server, "handle_error"), self.assertRaises(OSError):
+            run.submit({"decision": "approve"})
+        self.assertFalse(run.review.finished.is_set())
+
 
 class VersionTest(ServerCase):
     def test_changed_file_adds_a_warning_and_keeps_the_shown_version(self):
@@ -864,6 +887,19 @@ class StopTest(ServerCase):
         run.load()
         run.review.finished.set()
         self.assertEqual(run.submit({"decision": "approve"})[0], 409)
+
+    def test_an_invalid_body_after_the_reply_gets_409(self):
+        # The one-reply check runs before compose, so it comes before the payload checks.
+        for body in ({"decision": "maybe"}, {"decision": "changes"}, []):
+            run = self.start()  # the server stops after any answer to a finished review
+            run.load()
+            run.review.finished.set()
+            self.assertEqual(run.submit(body)[0], 409, body)
+
+    def test_an_invalid_body_before_the_page_loaded_the_file_gets_409(self):
+        run = self.start()
+        for body in ({"decision": "maybe"}, {"decision": "changes"}, []):
+            self.assertEqual(run.submit(body)[0], 409, body)
 
     def test_timeout_without_a_reply_returns_false(self):
         directory = tempfile.mkdtemp()

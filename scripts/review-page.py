@@ -295,8 +295,9 @@ class Review:
         """The reply policy: validate the JSON body and build the reply.
 
         Return (reply, answer): the reply text, and the fields of the page answer (`decision`,
-        `version`, `warning`, and any other). Raise ReplyError to refuse the body. `submit` calls
-        it under the lock, after the one-reply check; a subclass overrides it to change the policy.
+        `version`, `warning`, and any other). Refuse the body only by raising ReplyError, with its
+        HTTP status: any other exception drops the request. `submit` calls it under the lock,
+        after the one-reply check; a host's subclass overrides it to change the policy.
         """
         decision, comments, version = parse_submission(payload)
         try:
@@ -443,9 +444,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             try:
                 payload = json.loads(self.rfile.read(length))
-                answer = self.review.submit(payload)
             except (ValueError, RecursionError):  # bad JSON, invalid UTF-8, or nesting too deep
                 self.send_json(400, {"ok": False, "error": "The body is not valid JSON."})
+                return
+            try:
+                answer = self.review.submit(payload)
             except ReplyError as error:
                 self.send_json(error.status, {"ok": False, "error": error.message})
             else:
