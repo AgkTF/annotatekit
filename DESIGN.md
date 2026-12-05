@@ -42,12 +42,15 @@ A host uses the server and the page as a library. The README's
   reply format. `Review.submit` keeps the transport rules: the lock, the one-reply check, the size
   limit, the delivery, and the finish step. The one-reply check runs before `compose`, so an
   invalid body after the reply, or before the page loaded the file, gets 409, not 400.
-- `Review.static` is the list of page files of one `Review`: the host's assets folder first, then
-  `assets/`. The server makes it once, so two servers in one process can serve two layouts.
+- `Review.static` maps each page path of one `Review` to its file: a file of the host's assets
+  folder wins over the file of `assets/` with the same path. `Review.__init__` builds the map once,
+  so two servers in one process can serve two layouts.
 - `page.js` calls the hooks of `window.ReviewLayout` at seven points: `place` in `addComment`,
-  `remove` in `removeComment`, `open` in `openNote`, `close` in `closeNote`, `refresh` at the end of
-  `refresh`, `sent` after the receipt, and `ready` at the end of `boot`. The hooks get the comment
-  of the model, so a layout reads the same `view` that the page builds.
+  `remove` in `removeComment`, `open` in `openNote`, `close` in `closeNote`, `refresh` in `refresh`
+  after the comment counts and the buttons, `sent` after the receipt, and `ready` at the end of
+  `boot`. The hooks get the comment of the model, so a layout reads the same `view` that the page
+  builds. A hook that throws is logged with `console.error`, and the page goes on with its own
+  step, so a host's error never turns a sent reply into a failed submit.
 - Each block anchor has a target element and a range, so a layout places the card of a block as it
   places the card of an item. The range of a code block is the code below its head. The comment
   order does not change: the range still starts before any quote inside the code.
@@ -58,9 +61,9 @@ Before this split, `page.js` had the document logic in part 1 and everything els
 part 2, the textareas held the comment text, so the count, the button rules, and the submit body
 read the DOM. Nothing could test them without a browser.
 
-A second consumer is the evidence for the seam: the layout hooks in its copy of `page.js` all
-sit between the comment model and the view. So a second layout keeps `logic.js` and
-`comments.js`, and changes only the view.
+A host is the evidence for the split: the layout hooks in `page.js` all sit between the comment
+model and the view. So a host layout keeps `logic.js` and `comments.js`, and changes only the
+view.
 
 ## The comment model
 
