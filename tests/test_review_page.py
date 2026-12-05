@@ -245,6 +245,22 @@ class AssetsFolderTest(ServerCase):
         self.assertEqual(request(plain.base + "layout.js")[2], (SKILL / "assets" / "layout.js").read_bytes())
 
 
+    def test_a_relative_folder_is_resolved_when_the_review_is_made(self):
+        assets = self.folder({"layout.js": "// relative\n"})
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(assets.parent)
+        run = self.start_with(Path(assets.name))
+        os.chdir(here)  # a later change of directory does not move the folder
+        self.assertEqual(request(run.base + "layout.js")[2], b"// relative\n")
+
+    def test_a_folder_that_is_not_a_directory_is_refused(self):
+        page = self.folder({"plan.md": "# Plan\n", "layout.js": "// a file\n"})
+        for assets in (page / "missing", page / "layout.js", ""):
+            with self.assertRaises(ValueError, msg=repr(assets)):
+                rp.Review(page / "plan.md", assets=assets)
+
+
 class TokenTest(ServerCase):
     def test_missing_and_wrong_token_get_403(self):
         run = self.start()

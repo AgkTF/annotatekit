@@ -57,7 +57,7 @@ TYPES = {
 def static_files(folders):
     """Map each URL path under the token to (file, content type). Only these paths are served.
 
-    The first folder that has a path wins, so a caller's folder before ASSETS replaces or adds
+    The first folder that has a path wins, so a host's folder before ASSETS replaces or adds
     files. The empty path is page.html.
     """
     files = {}
@@ -202,8 +202,14 @@ class Review:
     def __init__(self, path, deliver="stdout", title=None, hc_terminal=None, root=None, tracked=(),
                  assets=None):
         self.path = Path(path).resolve()
-        # The page files: those of `assets`, a library caller's folder, then the default ones.
-        self.static = static_files([assets, ASSETS] if assets is not None else [ASSETS])
+        # The page files: those of `assets`, a host's folder, then the default ones.
+        folders = [ASSETS]
+        if assets is not None:
+            folder = Path(assets).resolve()
+            if not os.fspath(assets) or not folder.is_dir():
+                raise ValueError(f"The assets folder is not a directory: {os.fspath(assets)!r}")
+            folders.insert(0, folder)
+        self.static = static_files(folders)
         self.deliver = deliver
         self.title = title
         self.hc_terminal = hc_terminal
