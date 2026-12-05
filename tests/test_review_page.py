@@ -76,17 +76,17 @@ def request(url, method="GET", body=None, headers=None):
 class Running:
     """A review server on a temporary file, served in a thread."""
 
-    def __init__(self, text=HOSTILE, deliver="stdout", terminal=None, root=None, review=None):
-        """`review`, when given, makes the Review from the file path, as a library caller does."""
+    def __init__(self, text=HOSTILE, deliver="stdout", terminal=None, root=None, make_review=None):
+        """`make_review`, when given, makes the Review from the file path, as a host does."""
         self.dir = tempfile.mkdtemp(prefix="review-page-test-")
         self.file = Path(self.dir) / "plan.md"
         self.file.write_text(text, encoding="utf-8")
         if terminal:
             os.environ["HC_TERMINAL_ID"] = terminal
-        if review is None:
+        if make_review is None:
             self.server = rp.start(self.file, deliver, root=root)
         else:
-            self.server = rp.Server(review(self.file))
+            self.server = rp.Server(make_review(self.file))
         self.review = self.server.review
         self.base = rp.page_url(self.review)
         self.result = []
@@ -197,7 +197,7 @@ class StaticAssetTest(ServerCase):
 
 
 class AssetsFolderTest(ServerCase):
-    """A library caller passes a folder whose files are served before the default assets."""
+    """A host passes a folder whose files are served before the default assets."""
 
     def folder(self, files):
         directory = Path(tempfile.mkdtemp(prefix="review-page-assets-"))
@@ -208,7 +208,7 @@ class AssetsFolderTest(ServerCase):
         return directory
 
     def start_with(self, assets):
-        return self.start(review=lambda path: rp.Review(path, assets=assets))
+        return self.start(make_review=lambda path: rp.Review(path, assets=assets))
 
     def test_the_default_layout_files_are_served(self):
         run = self.start()
@@ -742,7 +742,7 @@ class SubmitTest(ServerCase):
 
 
 class ComposeTest(ServerCase):
-    """A library caller changes the reply policy with `compose`, and keeps the one-reply guard."""
+    """A host changes the reply policy with `compose`, and keeps the one-reply guard."""
 
     class Short(rp.Review):
         def compose(self, payload):
@@ -751,7 +751,7 @@ class ComposeTest(ServerCase):
             return text, {"decision": "NOTED", "version": "v1", "warning": False, "preview": text}
 
     def test_a_subclass_that_overrides_only_compose_sends_its_own_text(self):
-        run = self.start(review=self.Short)
+        run = self.start(make_review=self.Short)
         run.load()
         status, _, body = run.submit({"decision": "approve", "general": "one",
                                       "sections": [{"heading": "One", "comment": "two"}]})
@@ -764,7 +764,7 @@ class ComposeTest(ServerCase):
         self.assertTrue(run.review.finished.is_set())
 
     def test_a_second_submit_to_the_subclass_gets_409(self):
-        run = self.start(review=self.Short)
+        run = self.start(make_review=self.Short)
         run.load()
         self.assertEqual(run.submit({"decision": "approve", "general": "one"})[0], 200)
         with self.assertRaises(rp.ReplyError) as caught:
@@ -777,7 +777,7 @@ class ComposeTest(ServerCase):
             def compose(self, payload):
                 return "x" * (rp.MAX_REPLY_BYTES + 1), {"decision": "NOTED", "version": "", "warning": False}
 
-        run = self.start(review=Long)
+        run = self.start(make_review=Long)
         run.load()
         self.assertEqual(run.submit({"decision": "approve"})[0], 413)
         self.assertFalse(run.review.finished.is_set())
@@ -787,7 +787,7 @@ class ComposeTest(ServerCase):
             def compose(self, payload):
                 raise rp.ReplyError(422, "Write the comment in English.")
 
-        run = self.start(review=Strict)
+        run = self.start(make_review=Strict)
         run.load()
         status, _, body = run.submit({"decision": "approve"})
         self.assertEqual((status, json.loads(body)), (422, {"ok": False, "error": "Write the comment in English."}))
@@ -798,7 +798,7 @@ class ComposeTest(ServerCase):
             def compose(self, payload):
                 raise ValueError("a bug in the host")
 
-        run = self.start(review=Broken)
+        run = self.start(make_review=Broken)
         run.load()
         # The server drops the request; the error is the host's, not the body's.
         with unittest.mock.patch.object(rp.Server, "handle_error"), self.assertRaises(OSError):
