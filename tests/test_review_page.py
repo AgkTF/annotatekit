@@ -710,6 +710,22 @@ class SubmitTest(ServerCase):
             self.assertIn("UTF-8", json.loads(raw)["error"], body)
         self.assertFalse(run.review.finished.is_set())
 
+    def test_a_file_name_that_is_not_utf8_gets_400_not_a_dropped_request(self):
+        directory = tempfile.mkdtemp(prefix="review-page-test-")
+        self.addCleanup(shutil.rmtree, directory, True)
+        name = os.path.join(os.fsencode(directory), b"d\xff.md")
+        try:
+            with open(name, "wb") as handle:
+                handle.write(b"# Plan\n\n## One\n\ntext\n")
+        except OSError as error:
+            self.skipTest(f"the file system refuses a name that is not UTF-8: {error}")
+        run = self.start(make_review=lambda _: rp.Review(os.fsdecode(name)))
+        run.load()
+        status, _, raw = run.submit({"decision": "approve"})
+        self.assertEqual(status, 400)
+        self.assertIn("UTF-8", json.loads(raw)["error"])
+        self.assertFalse(run.review.finished.is_set())
+
     def test_bad_anchors_are_refused(self):
         run = self.start()
         run.load()
@@ -806,6 +822,20 @@ class ComposeTest(ServerCase):
         status, _, body = run.submit({"decision": "approve"})
         self.assertEqual((status, json.loads(body)), (422, {"ok": False, "error": "Write the comment in English."}))
         self.assertFalse(run.review.finished.is_set())
+
+    def test_a_reply_that_is_not_utf8_is_refused_and_the_review_stays_open(self):
+        class Copy(rp.Review):
+            def compose(self, payload):
+                return "copied: " + payload["general"], {"decision": "NOTED", "version": "", "warning": False}
+
+        run = self.start(make_review=Copy)
+        run.load()
+        status, _, raw = run.submit(b'{"decision": "approve", "general": "\\ud800"}')
+        self.assertEqual(status, 400)
+        self.assertIn("UTF-8", json.loads(raw)["error"])
+        self.assertFalse(run.review.finished.is_set())
+        self.assertEqual(run.submit({"decision": "approve", "general": "ok"})[0], 200)
+        self.assertEqual(run.review.reply, "copied: ok")
 
     def test_another_error_in_compose_is_not_reported_as_bad_json(self):
         class Broken(rp.Review):

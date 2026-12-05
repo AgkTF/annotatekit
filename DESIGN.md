@@ -39,8 +39,8 @@ A host uses the server and the page as a library. The README's
 [Library API](README.md#library-api) names each seam; this section says where each one sits.
 
 - `Review.compose(payload)` holds the reply policy: the payload checks, the version check, and the
-  reply format. `Review.submit` keeps the transport rules: the lock, the one-reply check, the size
-  limit, the delivery, and the finish step. The one-reply check runs before `compose`, so an
+  reply format. `Review.submit` keeps the transport rules: the lock, the one-reply check, the
+  UTF-8 check of the reply, the size limit, the delivery, and the finish step. The one-reply check runs before `compose`, so an
   invalid body after the reply, or before the page loaded the file, gets 409, not 400.
 - `Review.static` maps each page path of one `Review` to its file: a file of the host's assets
   folder wins over the file of `assets/` with the same path. `Review.__init__` builds the map once,
