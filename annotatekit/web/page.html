@@ -4,9 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Review page</title>
+<title>Review</title>
 <link rel="stylesheet" href="page.css">
-<link rel="stylesheet" href="viewer.css">
 <link rel="stylesheet" href="layout.css">
 </head>
 <body>
@@ -45,7 +44,7 @@
     <section class="reply" id="reply" hidden>
       <div class="reply-main">
         <h2 class="reply-title">Your reply</h2>
-        <p class="reply-lead">Your section comments and this general comment go to the agent with your decision.</p>
+        <p class="reply-lead"></p>
         <label class="field-label" for="general">General comment</label>
         <textarea id="general" class="field" rows="3" placeholder="Anything about the whole document"></textarea>
         <dl class="reply-facts">
@@ -65,21 +64,12 @@
         <p class="actionbar-msg" id="bar-msg" role="alert" hidden></p>
         <div class="actionbar-buttons" id="buttons">
           <button type="button" class="btn btn-ghost" id="general-jump">General comment</button>
-          <button type="button" class="btn btn-changes" id="changes" disabled title="Request changes needs one comment or more">Request changes</button>
-          <button type="button" class="btn btn-approve" id="approve">Approve</button>
         </div>
       </div>
     </div>
   </main>
 </div>
 
-<script src="code.js" type="module"></script>
-<script src="marked.umd.js" defer></script>
-<script src="logic.js" defer></script>
-<script src="comments.js" defer></script>
-<script src="files.js" defer></script>
-<script src="viewer.js" defer></script>
-<script src="layout.js" defer></script>
-<script src="page.js" defer></script>
+<script type="module" src="view/page.js"></script>
 </body>
 </html>

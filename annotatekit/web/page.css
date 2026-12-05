@@ -1,14 +1,14 @@
-/* Review page. Part 1 is the design system: fonts, color ramps, semantic tokens, type, space,
-   radii, shadows. Part 2 is the components. Colors use light-dark(): the browser setting picks
+/* annotatekit page. Part 1 is the design system: fonts, color ramps, semantic tokens, type,
+   space, radii, shadows. Part 2 is the components. A plugin adds its own styles. Colors use light-dark(): the browser setting picks
    the theme, and the theme button sets data-theme on <html> to force one. */
 
 /* ---------- Fonts: IBM Plex Sans and IBM Plex Mono, latin subset, vendored ---------- */
-@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/ibm-plex-sans-latin-400-normal.woff2) format("woff2"); }
-@font-face { font-family: "IBM Plex Sans"; font-style: italic; font-weight: 400; font-display: swap; src: url(fonts/ibm-plex-sans-latin-400-italic.woff2) format("woff2"); }
-@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 500; font-display: swap; src: url(fonts/ibm-plex-sans-latin-500-normal.woff2) format("woff2"); }
-@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600 700; font-display: swap; src: url(fonts/ibm-plex-sans-latin-600-normal.woff2) format("woff2"); }
-@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2"); }
-@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500 700; font-display: swap; src: url(fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400; font-display: swap; src: url(vendor/fonts/ibm-plex-sans-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: italic; font-weight: 400; font-display: swap; src: url(vendor/fonts/ibm-plex-sans-latin-400-italic.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 500; font-display: swap; src: url(vendor/fonts/ibm-plex-sans-latin-500-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600 700; font-display: swap; src: url(vendor/fonts/ibm-plex-sans-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url(vendor/fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500 700; font-display: swap; src: url(vendor/fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2"); }
 
 /* ---------- Part 1: design tokens ---------- */
 :root {
@@ -139,7 +139,7 @@
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 
-/* Tones: one set of roles for pills, chips, lanes, and results */
+/* Tones: one set of roles for the tone-* classes of the page and its plugins */
 .tone-success { --tone: var(--success); --tone-soft: var(--success-soft); --tone-border: var(--success-border); --tone-text: var(--success-text); }
 .tone-warning { --tone: var(--warning); --tone-soft: var(--warning-soft); --tone-border: var(--warning-border); --tone-text: var(--warning-text); }
 .tone-danger { --tone: var(--danger); --tone-soft: var(--danger-soft); --tone-border: var(--danger-border); --tone-text: var(--danger-text); }
@@ -407,23 +407,6 @@ code, pre, kbd { font-family: var(--font-mono); }
   font: 400 var(--text-xs) / 1 var(--font-mono);
   color: var(--text-2);
 }
-.facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-3);
-  margin: var(--sp-6) 0 0;
-}
-.fact {
-  display: flex;
-  align-items: baseline;
-  gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-4);
-  border-radius: var(--r-lg);
-  background: var(--tone-soft);
-  border: 1px solid var(--tone-border);
-}
-.fact-num { font: 600 var(--text-lg) / 1.2 var(--font-mono); color: var(--tone-text); }
-.fact-label { font-size: var(--text-sm); color: var(--text-2); }
 .meta {
   margin: var(--sp-6) 0 0;
   border-top: 1px solid var(--border-soft);
@@ -448,62 +431,6 @@ code, pre, kbd { font-family: var(--font-mono); }
 .meta-row dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
 .meta-row dd code { font-size: 0.86em; padding: 0.1em 0.35em; border-radius: var(--r-sm); background: var(--inline-code-bg); }
 .meta-row dd a { color: var(--accent-text); text-underline-offset: 3px; }
-.meta-row.is-mono dd { font: 400 var(--text-md) / 1.6 var(--font-mono); color: var(--text-2); }
-.meta-row.is-warning {
-  margin: var(--sp-2) 0;
-  padding: var(--sp-3) var(--sp-4);
-  border: 1px solid var(--warning-border);
-  border-radius: var(--r-md);
-  background: var(--warning-soft);
-}
-.meta-row.is-warning dt { color: var(--warning-text); display: flex; gap: var(--sp-2); align-items: center; }
-.meta-row.is-warning dd { color: var(--text); }
-.meta-row.is-warning + .meta-row { border-top: 0; }
-
-/* Pills and chips */
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  height: 1.625rem;
-  padding: 0 0.625rem;
-  border-radius: var(--r-pill);
-  background: var(--tone-soft);
-  border: 1px solid var(--tone-border);
-  color: var(--tone-text);
-  font: 600 var(--text-xs) / 1 var(--font-sans);
-  white-space: nowrap;
-  vertical-align: 0.1em;
-}
-.pill::before { content: ""; width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--tone); }
-.pill-tier { padding-left: 0.25rem; }
-.pill-tier::before { display: none; }
-.pill-tier b {
-  display: inline-grid;
-  place-items: center;
-  width: 1.125rem;
-  height: 1.125rem;
-  margin-left: -0.375rem;
-  border-radius: var(--r-pill);
-  background: var(--tone);
-  color: var(--on-accent);
-  font-weight: 600;
-}
-.status-rest { color: var(--text-2); margin-left: var(--sp-2); }
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.05rem 0.5rem 0.1rem;
-  margin-right: 0.35rem;
-  border-radius: var(--r-sm);
-  background: var(--tone-soft);
-  box-shadow: inset 0 0 0 1px var(--tone-border);
-  color: var(--tone-text);
-  font: 500 var(--text-xs) / 1.6 var(--font-mono);
-  white-space: nowrap;
-  vertical-align: 0.08em;
-}
 
 /* Sections */
 .section {
@@ -697,13 +624,7 @@ code, pre, kbd { font-family: var(--font-mono); }
   transition: opacity 0.15s, color 0.15s, background 0.15s, border-color 0.15s;
 }
 .anchor-cell > .abtn { top: var(--sp-2); right: var(--sp-2); }
-/* A lane clips its content: the button goes inside the item */
-.lane-body li[data-line] { padding-right: 2rem; }
-.lane-body .abtn { right: 0; }
-.lane-body :is(p, h4, h5, h6).anchor-block { padding-right: 2rem; }
 .prose blockquote.anchor-block > .abtn { top: var(--sp-2); }
-.lane-body blockquote.anchor-block { padding-right: calc(var(--sp-3) + 1.75rem); }
-.lane-body blockquote.anchor-block > .abtn { right: var(--sp-2); }
 /* A code block has its button in its head, next to the language label */
 .code-lang { margin-left: auto; }
 .code-head > .abtn {
@@ -783,10 +704,8 @@ code, pre, kbd { font-family: var(--font-mono); }
 .btn-ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
 .btn-primary { background: var(--accent); color: var(--on-accent); }
 .btn-primary:hover:not(:disabled) { background: var(--accent-strong); }
-.btn-approve { background: var(--success); color: var(--on-accent); box-shadow: inset 0 -1px 0 oklch(0% 0 0 / 0.12); }
-.btn-approve:hover:not(:disabled) { background: color-mix(in oklab, var(--success) 88%, black); }
-.btn-changes { background: var(--warning-soft); color: var(--warning-text); border-color: var(--warning-border); }
-.btn-changes:hover:not(:disabled) { border-color: var(--warning); }
+.btn-send { background: var(--accent); color: var(--on-accent); }
+.btn-send:hover:not(:disabled) { background: var(--accent-strong); }
 
 /* Prose */
 .prose { overflow-wrap: break-word; color: var(--text); }
@@ -942,107 +861,6 @@ code, pre, kbd { font-family: var(--font-mono); }
 .prose tbody tr:last-child td { border-bottom: 0; }
 .prose tbody tr:hover td { background: color-mix(in oklab, var(--surface-2) 60%, transparent); }
 .prose td code { font-size: 0.82em; }
-.prose td.result-cell { min-width: 7.5rem; }
-.result {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin: 0 0.4rem 0.15rem 0;
-  padding: 0.12rem 0.5rem 0.12rem 0.4rem;
-  border-radius: var(--r-pill);
-  background: var(--tone-soft);
-  box-shadow: inset 0 0 0 1px var(--tone-border);
-  color: var(--tone-text);
-  font: 600 var(--text-xs) / 1.4 var(--font-sans);
-  white-space: nowrap;
-}
-.result::before { content: ""; width: 0.875em; height: 0.875em; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
-.result.tone-success { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E"); }
-.result.tone-danger { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E"); }
-.result.tone-warning { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Cpath d='M12 7.5V12l3 2'/%3E%3C/svg%3E"); }
-.result.tone-neutral { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M6 12h12'/%3E%3C/svg%3E"); }
-
-/* Review focus lanes: numbered in risk order, with a summary row of chips */
-.lane-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-4); }
-.lane-summary .eyebrow { margin-right: var(--sp-1); }
-.lane-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  height: 1.875rem;
-  padding: 0 var(--sp-2) 0 0.3rem;
-  border-radius: var(--r-pill);
-  background: var(--tone-soft);
-  box-shadow: inset 0 0 0 1px var(--tone-border);
-  color: var(--tone-text);
-  font: 500 var(--text-sm) / 1 var(--font-sans);
-  text-decoration: none;
-  white-space: nowrap;
-}
-.lane-chip:hover { box-shadow: inset 0 0 0 1px var(--tone); }
-.lane-chip b { font: 600 var(--text-xs) / 1 var(--font-mono); }
-.lane-chip.is-empty { --tone: var(--border-strong); --tone-soft: var(--surface-2); --tone-border: var(--border); --tone-text: var(--muted); }
-.lanes { display: grid; gap: var(--sp-3); margin: 0 0 var(--sp-4); }
-.lane {
-  border: 1px solid var(--tone-border);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  overflow: hidden;
-  overflow: clip; /* no scroll box: a focused comment button does not scroll the lane */
-  scroll-margin-top: calc(var(--appbar-h) + var(--sp-6));
-}
-.lane-head {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-4) var(--sp-2) var(--sp-3);
-  background: var(--tone-soft);
-  border-bottom: 1px solid var(--tone-border);
-}
-.lane-rank {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 1.375rem;
-  height: 1.375rem;
-  border-radius: var(--r-pill);
-  background: var(--tone);
-  color: var(--on-accent);
-  font: 600 var(--text-xs) / 1 var(--font-mono);
-}
-.lane-name { flex: 1; min-width: 0; font: 600 var(--text-ui) / 1.35 var(--font-sans); color: var(--tone-text); }
-.lane-count { flex: none; font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--tone-text); }
-.lane.is-empty { border-color: var(--border); }
-.lane.is-empty .lane-head { background: var(--surface-2); border-bottom-color: var(--border-soft); }
-.lane.is-empty .lane-rank { background: var(--border-strong); color: var(--surface); }
-.lane.is-empty .lane-name, .lane.is-empty .lane-count, .lane.is-empty .lane-body { color: var(--muted); }
-.lane-body { padding: var(--sp-3) var(--sp-4); font-size: var(--text-ui); line-height: 1.6; }
-.lane.is-empty .lane-body { padding-block: var(--sp-2); }
-.lane-body ul { margin-bottom: 0; }
-
-/* Risk tier inside its section */
-.tier-callout {
-  display: flex;
-  gap: var(--sp-4);
-  align-items: flex-start;
-  margin: 0 0 var(--sp-5);
-  padding: var(--sp-4) var(--sp-5);
-  border-radius: var(--r-lg);
-  background: var(--tone-soft);
-  border: 1px solid var(--tone-border);
-}
-.tier-letter {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 2.75rem;
-  height: 2.75rem;
-  border-radius: var(--r-md);
-  background: var(--tone);
-  color: var(--on-accent);
-  font: 600 var(--text-xl) / 1 var(--font-mono);
-}
-.tier-callout p { margin: 0; }
 
 /* Reply section and receipt */
 .reply { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: start; margin-top: var(--sp-6); }
@@ -1114,10 +932,12 @@ code, pre, kbd { font-family: var(--font-mono); }
   .reply-main, .receipt { max-width: var(--measure); }
   .section-main { max-width: none; }
   .section-head, .section-body { max-width: none; }
-  .section-head, .section-body > :not(.table-wrap):not(.codeblock):not(.lanes):not(.lane-summary) { max-width: var(--measure); }
+  /* Tables, code blocks, a container of groups (data-group), and page chrome at the top of a
+     body use the whole width; other blocks keep the reading measure. */
+  .section-head, .section-body > :not(.table-wrap):not(.codeblock):not(:has(> [data-group])):not([data-chrome]) { max-width: var(--measure); }
   /* A block with a comment button keeps room for it: 70ch of a heading font can fill the body.
      The :not() list gives the rule the weight of the rule above. */
-  .section-body > .anchor-block:not(.table-wrap):not(.codeblock):not(.lanes):not(.lane-summary) {
+  .section-body > .anchor-block:not(.table-wrap):not(.codeblock):not(:has(> [data-group])):not([data-chrome]) {
     max-width: min(var(--measure), calc(100% - var(--sp-10)));
   }
   .masthead { max-width: calc(var(--measure) + 4rem); }
@@ -1165,7 +985,7 @@ code, pre, kbd { font-family: var(--font-mono); }
 @media (max-width: 48rem) {
   .abtn { right: 0; }
   /* No margin for the button: keep the text of a paragraph or a heading clear of it */
-  .section-body > .anchor-block:not(.table-wrap):not(.codeblock):not(.lanes):not(.lane-summary) { max-width: var(--measure); }
+  .section-body > .anchor-block:not(.table-wrap):not(.codeblock):not(:has(> [data-group])):not([data-chrome]) { max-width: var(--measure); }
   .prose :is(p, h3, h4, h5, h6).anchor-block { padding-right: 2rem; }
   .prose blockquote.anchor-block { padding-right: calc(var(--sp-3) + 1.75rem); }
   .prose blockquote.anchor-block > .abtn { right: var(--sp-2); }
