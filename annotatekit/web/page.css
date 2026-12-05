@@ -387,7 +387,6 @@ code, pre, kbd { font-family: var(--font-mono); }
   border-bottom: 1px solid var(--tone-border);
 }
 .mast-kind { color: var(--tone-text); }
-.mast-badges { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .mast-title {
   margin: 0;
   font: 600 var(--text-3xl) / 1.18 var(--font-sans);
