@@ -169,7 +169,8 @@ Then open the same packet without `--root`. Pass when no code span is a link.
 ## 13. A host layout
 
 Run this after a change to the layout hooks, to the anchors of `page.js`, or to `page.html`. It
-needs `python3`, and Playwright installed with `npm install -g playwright` and its Chromium.
+needs `python3`, and Playwright installed with `npm install -g playwright` and its Chromium. The
+unit tests run it too (see Automated checks); run it by hand to read its output.
 
 ```text
 node review-page/tests/layout-check.mjs
@@ -230,6 +231,10 @@ server sends each script, style, and font that the page loads, with its type, th
 fonts only from the server, and that other paths get 404. One test runs
 `render-check.js` with `gjs`, `node`, `bun`, or `deno`, two use the output of one run of
 `comments-check.js`, and one runs `files-check.js`. They are skipped only when none is installed.
+`LayoutCheckTest` runs `layout-check.mjs` (scenario 13) with `node`, and asserts exit 0, a `PASS`
+line, and no `FAIL` line. It adds about 4 seconds. It is skipped, with a reason that names the
+missing part, when `node`, `npm`, or the global Playwright (`<npm root -g>/playwright/index.js`) is
+not found. Playwright without its Chromium fails it.
 The render check checks that the renderer shows raw HTML as text.
 
 ## Render check of real files
