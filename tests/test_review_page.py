@@ -256,8 +256,9 @@ class AssetsFolderTest(ServerCase):
 
     def test_a_folder_that_is_not_a_directory_is_refused(self):
         page = self.folder({"plan.md": "# Plan\n", "layout.js": "// a file\n"})
-        for assets in (page / "missing", page / "layout.js", "", Path(""), Path(".")):
-            with self.assertRaises(ValueError, msg=repr(assets)):
+        for assets, message in ((page / "missing", "not a directory"), (page / "layout.js", "not a directory"),
+                                ("", "empty"), (Path(""), "empty"), (Path("."), "empty")):
+            with self.assertRaisesRegex(ValueError, message, msg=repr(assets)):
                 rp.Review(page / "plan.md", assets=assets)
 
 

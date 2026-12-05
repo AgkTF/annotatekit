@@ -215,8 +215,10 @@ class Review:
         folders = [ASSETS]
         if assets is not None:
             # Path("") is Path("."): refuse an empty path in each form, not only the str "".
+            if Path(assets) == Path(""):
+                raise ValueError(f"The assets folder path is empty: {os.fspath(assets)!r}")
             folder = Path(assets).resolve()
-            if Path(assets) == Path("") or not folder.is_dir():
+            if not folder.is_dir():
                 raise ValueError(f"The assets folder is not a directory: {os.fspath(assets)!r}")
             folders.insert(0, folder)
         self.static = static_files(folders)
