@@ -2,7 +2,7 @@
 /* Check of the layout hooks, the plugins, and the default host in a real browser. It serves
    tests/layout-probe/plan.md with the probe host (tests/layout-probe/serve.py), drives the page with
    Playwright, and prints PASS or FAIL for each check. Then it serves the same file with the
-   engine's default host.js. Exit 0 when all pass, 1 otherwise.
+   engine's default host.js and a slow delivery that fails once. Exit 0 when all pass, 1 otherwise.
 
    Usage: node tests/layout-check.mjs
    Needs python3, and Playwright installed with `npm install -g playwright` and its Chromium. */
@@ -269,7 +269,7 @@ try {
   await page.close();
 
   // The default host: no plugin, a plain header card, and one Send button.
-  const plainRun = await serve('--plain');
+  const plainRun = await serve('--plain', '--slow');
   const plain = await openPage(browser, plainRun.url);
   await plain.page.waitForFunction(() => document.getElementById('status').hidden);
   const view = await plain.page.evaluate(() => ({
@@ -295,6 +295,46 @@ try {
   await plain.page.fill('#general', 'A general comment.');
   const enabled = await plain.page.evaluate(() => !document.getElementById('send').disabled);
   check('default host: Send is enabled by a comment', enabled);
+
+  // A slow send that fails: the fields are locked during it, and open again after it.
+  await plain.page.click('#s1 .cbtn');
+  await plain.page.keyboard.type('A section comment.');
+  const fields = () => plain.page.evaluate(() => {
+    const area = document.querySelector('#s1-note-text');
+    const general = document.getElementById('general');
+    return {
+      comment: area.value,
+      general: general.value,
+      commentReadOnly: area.readOnly,
+      generalReadOnly: general.readOnly,
+      removeDisabled: Array.from(document.querySelectorAll('#s1-note button'))
+        .find((node) => node.textContent === 'Remove').disabled,
+      sending: document.getElementById('send').disabled && document.getElementById('bar-msg').hidden,
+    };
+  });
+  const typeAtEnd = async (text) => {
+    for (const selector of ['#s1-note-text', '#general']) {
+      await plain.page.focus(selector);
+      await plain.page.keyboard.press('End');
+      await plain.page.keyboard.type(text);
+    }
+  };
+  await plain.page.click('#send');
+  await typeAtEnd(' During.');
+  const during = await fields();
+  check('default host: during a send, the comment field and the general comment take no text', during.sending
+    && during.comment === 'A section comment.' && during.general === 'A general comment.'
+    && during.commentReadOnly && during.generalReadOnly, during);
+  check('default host: during a send, Remove is disabled', during.sending && during.removeDisabled, during);
+  await plain.page.waitForFunction(() => !document.getElementById('bar-msg').hidden);
+  const message = await plain.page.evaluate(() => document.getElementById('bar-msg').textContent);
+  check('default host: a failed send keeps the page open with the error',
+    message === 'The probe refused the first reply. Your comments stay on this page.', message);
+  await typeAtEnd(' After.');
+  const after = await fields();
+  check('default host: after a failed send, the fields are editable again', !after.commentReadOnly
+    && !after.generalReadOnly && !after.removeDisabled && after.comment.endsWith(' After.')
+    && after.general.endsWith(' After.'), after);
   await plain.page.click('#send');
   await plain.page.waitForFunction(() => !document.getElementById('sent').hidden);
   const receipt = await plain.page.evaluate(() => ({
@@ -304,10 +344,17 @@ try {
   check('default host: the default receipt names the target', JSON.stringify(receipt.lines) === JSON.stringify([
     'Sent to the agent that waits for this page.', 'You can close this tab.'])
     && receipt.bar === 'Reply sent to the agent that waits for this page. You can close this tab.', receipt);
+  const locked = await fields();
+  check('default host: after the reply, the fields are read-only and Remove is disabled',
+    locked.commentReadOnly && locked.generalReadOnly && locked.removeDisabled, locked);
   await plainRun.exited;
-  check('default host: the reply has no decision field and the general comment', /^Decision: SENT$/m.test(plainRun.output)
-    && /^1\. General: A general comment\.$/m.test(plainRun.output), plainRun.output);
-  check('default host: the browser shows no error', plain.errors.length === 0, plain.errors);
+  check('default host: the reply has no decision field and the text typed after the failed send',
+    /^Decision: SENT$/m.test(plainRun.output)
+      && /^1\. Section "Blocks": A section comment\. After\.$/m.test(plainRun.output)
+      && /^2\. General: A general comment\. After\.$/m.test(plainRun.output), plainRun.output);
+  // The browser logs the refused send itself.
+  check('default host: the browser shows no error but the refused send',
+    plain.errors.length === 1 && plain.errors[0].includes('502'), plain.errors);
 } finally {
   await browser.close();
   probeRun.server.kill();

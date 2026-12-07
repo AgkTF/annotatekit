@@ -90,7 +90,7 @@ node tests/files-check.mjs
 probe plugin, logs each layout hook and plugin call, and throws on demand. The script opens the page
 at 1440 px in Chromium, comments on each block kind, on a quote in code, on a group, and on a
 section, and selects the probe's **Approve**. Then it serves the same file with the default
-`host.js`. Pass when each line is `PASS` (81 checks):
+`host.js` and a delivery that is slow and fails once. Pass when each line is `PASS` (86 checks):
 
 1. `ready` is called once, after a `refresh`, with
    `{ boxes, doc, model, openNote, closeNote, refresh, submit, isSent }`;
@@ -113,7 +113,10 @@ section, and selects the probe's **Approve**. Then it serves the same file with 
 10. `sent` gets the page answer, the plugin `receipt` sets the receipt, the reply has the action's
     fields and the comments in page order, and the browser shows no other error;
 11. the default host: a plain header card, one **Send** button that a comment enables, no plugin
-    style and no syntax colors, the default receipt, and no error.
+    style and no syntax colors, and the default receipt;
+12. during a send, the comment field and the general comment are read-only and **Remove** is
+    disabled; after a failed send they are editable again, and the next reply has the text typed
+    then; after the reply they stay locked; the browser shows no error but the refused send.
 
 ```text
 node tests/layout-check.mjs
