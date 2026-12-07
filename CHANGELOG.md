@@ -3,6 +3,13 @@
 The changes to annotatekit that a host sees: the Python API, the page API, and the protocol. The
 version follows semver. A `0.x` minor release may break callers.
 
+## Unreleased
+
+### Fixed
+
+- The comment fields, the general comment, and **Remove** are locked while a reply is sent, so no
+  change is left out of the reply. A failed send unlocks them.
+
 ## 0.1.0 - 2026-12-05
 
 First release. The engine comes out of the review page of the `AgkTF/skills` repository, with its

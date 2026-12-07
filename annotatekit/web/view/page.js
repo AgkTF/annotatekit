@@ -362,7 +362,7 @@ function noteCard(comment) {
   const body = el('div', 'note-body');
   body.append(area, shown, row);
   card.append(body);
-  Object.assign(view, { card, area, shown });
+  Object.assign(view, { card, area, shown, remove });
 
   done.addEventListener('click', () => closeNote(comment, true));
   remove.addEventListener('click', () => {
@@ -610,6 +610,9 @@ function refresh() {
   $('count-text').textContent = total + (total === 1 ? ' comment' : ' comments');
   $('count').classList.toggle('has', total > 0);
   buttons.forEach((button, id) => { button.disabled = !state.actions[id]; });
+  // The reply has the text of the moment of the send, so the text cannot change during or after it.
+  const locked = state.sending || state.sent;
+  $('general').readOnly = locked;
   boxes.forEach((box) => {
     const { count, sectionComment } = state.sectionCounts[box.index];
     box.section.classList.toggle('has-comment', count > 0);
@@ -618,6 +621,8 @@ function refresh() {
     box.countText.textContent = String(count);
     box.count.hidden = !count;
     model.list(box.index).forEach((comment) => {
+      comment.view.area.readOnly = locked;
+      comment.view.remove.disabled = locked;
       const opener = comment.view.opener;
       if (opener && opener.classList.contains('abtn')) opener.classList.toggle('has', model.filled(comment));
     });
@@ -715,12 +720,10 @@ function lockPage() {
   document.body.classList.add('is-sent');
   boxes.forEach((box) => {
     model.list(box.index).forEach((comment) => {
-      comment.view.area.readOnly = true;
       if (comment.view.card.classList.contains('editing')) closeNote(comment, false);
     });
     box.button.disabled = true;
   });
-  $('general').readOnly = true;
   $('general-jump').disabled = true;
   refresh();
 }
