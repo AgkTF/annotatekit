@@ -18,11 +18,11 @@ has the layers. [protocol.md](protocol.md) is what the page needs from a host in
 
 ## Install
 
-annotatekit `0.1.0` is on GitHub only, not on PyPI. Pin the tag:
+annotatekit `0.1.1` is on GitHub only, not on PyPI. Pin the tag:
 
 ```text
-pip install "annotatekit @ git+https://github.com/AgkTF/annotatekit@v0.1.0"
-uv add "annotatekit @ git+https://github.com/AgkTF/annotatekit@v0.1.0"
+pip install "annotatekit @ git+https://github.com/AgkTF/annotatekit@v0.1.1"
+uv add "annotatekit @ git+https://github.com/AgkTF/annotatekit@v0.1.1"
 ```
 
 Or copy the folder `annotatekit/` of the tag into your program, and put its parent on `sys.path`.
@@ -117,7 +117,7 @@ release; in `0.x`, a minor release.
 - `open_browser(url)`: opens the URL with the browser's output sent to `/dev/null`, and returns
   `True` when a browser opened. Call it before `run()`. Set `BROWSER=true` to open no browser.
 - `git_files(root)`: `(top, tracked)` of the Git work tree at `root`, or `OSError`.
-- `__version__`: `"0.1.0"`.
+- `__version__`: `"0.1.1"`.
 
 ### Page
 
