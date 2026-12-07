@@ -22,6 +22,8 @@ matches is tier B.
 
 | Concern | Path | Verified |
 | --- | --- | --- |
+| Page controls follow the send state | `annotatekit/web/view/page.js` | `01426c4` |
+| Slow or failing delivery in browser checks | `tests/layout-probe/serve.py` | `01426c4` |
 
 ### Deprecated patterns
 
