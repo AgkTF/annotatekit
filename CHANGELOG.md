@@ -3,7 +3,7 @@
 The changes to annotatekit that a host sees: the Python API, the page API, and the protocol. The
 version follows semver. A `0.x` minor release may break callers.
 
-## Unreleased
+## 0.1.1 - 2026-12-07
 
 ### Fixed
 

@@ -132,7 +132,7 @@ class PublicApiTest(unittest.TestCase):
         self.assertEqual(sorted(annotatekit.__all__), sorted([
             "ReplyError", "Server", "Session", "deliver_hc", "display_path", "git_files", "open_browser",
             "page_url", "parse_comments", "__version__"]))
-        self.assertEqual(annotatekit.__version__, "0.1.0")
+        self.assertEqual(annotatekit.__version__, "0.1.1")
 
     def test_compose_is_required(self):
         with self.assertRaises(TypeError):
